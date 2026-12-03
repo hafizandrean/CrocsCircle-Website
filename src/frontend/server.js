@@ -853,6 +853,7 @@ const server = http.createServer(async (req, res) => {
           store_info: {
             store_name: map.STORE_NAME || "CrocsCircle.ID",
             whatsapp_number: map.WHATSAPP_NUMBER || "6281234567890",
+            tiktok_handle: map.TIKTOK_HANDLE || "@crocscircle.id",
             instagram_handle: map.INSTAGRAM_HANDLE || "@crocscircle.id",
             warehouse_location: map.WAREHOUSE_LOCATION || "Jakarta & Tangerang"
           }

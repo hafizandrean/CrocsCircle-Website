@@ -72,6 +72,8 @@ async function loadSettings() {
     // Isi Nilai ke Form
     document.getElementById("settingStoreName").value = SETTINGS_STATE.settings.STORE_NAME || "CrocsCircle.ID";
     document.getElementById("settingWhatsappNumber").value = SETTINGS_STATE.settings.WHATSAPP_NUMBER || "6281234567890";
+    const ttEl = document.getElementById("settingTiktokHandle");
+    if (ttEl) ttEl.value = SETTINGS_STATE.settings.TIKTOK_HANDLE || "@crocscircle.id";
     const igEl = document.getElementById("settingInstagramHandle");
     if (igEl) igEl.value = SETTINGS_STATE.settings.INSTAGRAM_HANDLE || "@crocscircle.id";
     const whEl = document.getElementById("settingWarehouseLocation");
@@ -116,6 +118,7 @@ async function loadSettings() {
 async function saveAllSettings() {
   const storeName = document.getElementById("settingStoreName").value.trim();
   const waNumber = document.getElementById("settingWhatsappNumber").value.trim();
+  const ttHandle = document.getElementById("settingTiktokHandle")?.value.trim() || "@crocscircle.id";
   const igHandle = document.getElementById("settingInstagramHandle")?.value.trim() || "@crocscircle.id";
   const whLocation = document.getElementById("settingWarehouseLocation")?.value.trim() || "Jakarta & Tangerang";
   const minStock = parseInt(document.getElementById("settingMinStockAlert").value, 10) || 2;
@@ -149,6 +152,7 @@ async function saveAllSettings() {
         settings: {
           STORE_NAME: storeName,
           WHATSAPP_NUMBER: waNumber,
+          TIKTOK_HANDLE: ttHandle,
           INSTAGRAM_HANDLE: igHandle,
           WAREHOUSE_LOCATION: whLocation,
           MINIMUM_STOCK_ALERT: String(minStock),

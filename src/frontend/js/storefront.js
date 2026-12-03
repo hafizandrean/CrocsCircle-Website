@@ -625,6 +625,7 @@ async function loadStorefrontSettings() {
 
     const info = data.store_info;
     const waEl = document.getElementById("footerWhatsapp");
+    const ttEl = document.getElementById("footerTiktok");
     const igEl = document.getElementById("footerInstagram");
     const whEl = document.getElementById("footerWarehouse");
 
@@ -633,6 +634,10 @@ async function loadStorefrontSettings() {
       if (digits.startsWith("0")) digits = "62" + digits.slice(1);
       const displayWa = digits.startsWith("62") ? ("+" + digits) : info.whatsapp_number;
       waEl.innerHTML = `<a href="https://wa.me/${digits}" target="_blank" rel="noopener" style="color: #CBD5E1; text-decoration: none;">${displayWa}</a>`;
+    }
+    if (ttEl && info.tiktok_handle) {
+      const handle = info.tiktok_handle.startsWith("@") ? info.tiktok_handle : ("@" + info.tiktok_handle);
+      ttEl.innerHTML = `<a href="https://www.tiktok.com/${encodeURIComponent(handle)}" target="_blank" rel="noopener" style="color: #CBD5E1; text-decoration: none;">${handle}</a>`;
     }
     if (igEl && info.instagram_handle) {
       const handle = info.instagram_handle.startsWith("@") ? info.instagram_handle : ("@" + info.instagram_handle);

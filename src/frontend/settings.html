@@ -120,18 +120,24 @@
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
               <div>
+                <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">TikTok Toko:</label>
+                <input type="text" id="settingTiktokHandle" placeholder="Contoh: @crocscircle.id" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
+              </div>
+              <div>
                 <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Instagram Toko:</label>
                 <input type="text" id="settingInstagramHandle" placeholder="Contoh: @crocscircle.id" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
               </div>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
               <div>
                 <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Lokasi Warehouse:</label>
                 <input type="text" id="settingWarehouseLocation" placeholder="Contoh: Jakarta & Tangerang" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
               </div>
-            </div>
-            <div>
-              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Ambang Batas Peringatan Stok Rendah (Pcs):</label>
-              <input type="number" id="settingMinStockAlert" min="1" max="100" class="form-control" style="width: 200px; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
-              <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 0.2rem;">Varian dengan stok siap jual di bawah angka ini otomatis masuk kategori "Menipis" di dashboard.</span>
+              <div>
+                <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Ambang Batas Peringatan Stok Rendah (Pcs):</label>
+                <input type="number" id="settingMinStockAlert" min="1" max="100" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
+                <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 0.2rem;">Varian dengan stok siap jual di bawah angka ini otomatis masuk kategori "Menipis" di dashboard.</span>
+              </div>
             </div>
           </div>
         </div>
