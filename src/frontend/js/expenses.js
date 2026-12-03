@@ -292,8 +292,9 @@ async function loadExpenseList() {
       const totalAmount = data.total_amount || 0;
       loadedExpenses = expenses;
 
-      // Update KPI metrics
-      const count = expenses.length;
+      // Update KPI metrics (exclude VOID items from active count & average)
+      const activeExpenses = expenses.filter(e => !e.is_void);
+      const count = activeExpenses.length;
       const avg = count > 0 ? Math.round(totalAmount / count) : 0;
       document.getElementById('metricExpCount').textContent = count;
       document.getElementById('metricExpTotal').textContent = formatRp(totalAmount);
@@ -325,14 +326,16 @@ async function loadExpenseList() {
 
 function renderExpensesTable(expenses) {
   const tbody = document.getElementById('expensesTableBody');
+  const isOwner = currentUser && currentUser.role === 'OWNER';
   if (!expenses || !expenses.length) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 3rem 1rem;">Tidak ada data pengeluaran ditemukan untuk filter yang dipilih.</td></tr>';
+    tbody.innerHTML = `<tr><td colspan="${isOwner ? 9 : 8}" style="text-align:center; color: var(--text-muted); padding: 3rem 1rem;">Tidak ada data pengeluaran ditemukan untuk filter yang dipilih.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = expenses.map(e => {
     const catUpper = String(e.category || '').toUpperCase();
     const catInfo = CATEGORY_MAP[catUpper] || { label: e.category || '—', bg: '#F1F5F9', text: '#475569', border: '#CBD5E1' };
+    const isVoid = Boolean(e.is_void) || String(e.notes || '').trim().startsWith('[VOID');
 
     // Format clean description
     let cleanDesc = e.description || '';
@@ -346,11 +349,12 @@ function renderExpensesTable(expenses) {
     const descDisplay = cleanDesc ? escapeHtml(cleanDesc) : '';
 
     return `
-      <tr style="border-bottom: 1px solid var(--border);">
+      <tr style="border-bottom: 1px solid var(--border); ${isVoid ? 'opacity: 0.6; background: #F8FAFC;' : ''}">
         <td>
           <code style="font-family: monospace; font-size: 0.78rem; font-weight: 700; color: var(--primary); background: #F8FAFC; border: 1px solid var(--border); padding: 2px 6px; border-radius: 4px;">
             ${escapeHtml(e.expense_id)}
           </code>
+          ${isVoid ? `<div style="margin-top: 4px;"><span style="display:inline-block; background:#FEE2E2; color:#991B1B; border:1px solid #FECACA; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:4px;">VOID / BATAL</span></div>` : ''}
         </td>
         <td style="text-align: center; font-size: 0.83rem; font-weight: 500; white-space: nowrap;">
           ${formatDate(e.expense_date)}
@@ -361,13 +365,13 @@ function renderExpensesTable(expenses) {
           </span>
         </td>
         <td>
-          <div style="font-weight: 700; font-size: 0.86rem; color: var(--text-main);">
+          <div style="font-weight: 700; font-size: 0.86rem; color: var(--text-main); ${isVoid ? 'text-decoration: line-through;' : ''}">
             ${escapeHtml(e.activity || '—')}
           </div>
           ${descDisplay ? `<div style="font-size: 0.76rem; color: #64748B; margin-top: 2px;">${descDisplay}</div>` : ''}
         </td>
         <td style="text-align: right; white-space: nowrap;">
-          <span style="font-weight: 800; font-size: 0.95rem; color: #DC2626;">
+          <span style="font-weight: 800; font-size: 0.95rem; color: ${isVoid ? '#94A3B8' : '#DC2626'}; ${isVoid ? 'text-decoration: line-through;' : ''}">
             ${formatRp(e.amount)}
           </span>
         </td>
@@ -383,9 +387,48 @@ function renderExpensesTable(expenses) {
           ${notes ? `<div><i class="fa-solid fa-receipt" style="color: #94A3B8;"></i> ${notes}</div>` : ''}
           ${isMigrated ? `<span style="font-size: 0.68rem; color: #94A3B8; background: #F1F5F9; padding: 1px 5px; border-radius: 3px;">Migrasi Data</span>` : (!notes && !descDisplay ? '—' : '')}
         </td>
+        ${isOwner ? `
+          <td style="text-align: center; white-space: nowrap;">
+            ${isVoid
+              ? `<span style="font-size: 0.72rem; color: #94A3B8;">Dibatalkan</span>`
+              : `<button onclick="voidExpense('${escapeHtml(e.expense_id)}', '${escapeHtml(e.activity || '')}')" class="btn btn-outline" style="padding: 3px 8px; font-size: 0.74rem; color: #DC2626; border-color: #FCA5A5;" title="Batalkan (Void) Pengeluaran">
+                  <i class="fa-solid fa-ban"></i> Void
+                </button>`
+            }
+          </td>
+        ` : ''}
       </tr>
     `;
   }).join('');
+}
+
+async function voidExpense(expenseId, activityLabel) {
+  const reason = prompt(`Batalkan (Void) pengeluaran "${activityLabel}" (${expenseId})?\n\nMasukkan alasan pembatalan (minimal 3 karakter):`, "Salah input nominal / kategori");
+  if (reason === null) return;
+  if (reason.trim().length < 3) {
+    alert("Alasan pembatalan wajib diisi minimal 3 karakter.");
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/expenses/void', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + currentToken
+      },
+      body: JSON.stringify({ expense_id: expenseId, reason: reason.trim() })
+    });
+    const data = await res.json();
+    if (data.success) {
+      showAlert('expAlertBox', 'success', `✅ ${data.message}`);
+      await loadExpenseList();
+    } else {
+      alert('Gagal membatalkan pengeluaran: ' + (data.error || 'Terjadi kesalahan.'));
+    }
+  } catch (err) {
+    alert('Kendala koneksi: ' + err.message);
+  }
 }
 
 function escapeHtml(str) {

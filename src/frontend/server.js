@@ -1487,6 +1487,33 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 35b. POST /api/expenses/void (Batalkan / Void Pengeluaran Operasional - Owner Only)
+    if (pathname === '/api/expenses/void' && req.method === 'POST') {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) {
+        res.writeHead(401);
+        res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." }));
+        return;
+      }
+      if (session.user.role !== 'OWNER') {
+        res.writeHead(403);
+        res.end(JSON.stringify({ success: false, error: "Akses ditolak: Hanya Owner yang dapat membatalkan pengeluaran." }));
+        return;
+      }
+      getRequestBody(data => {
+        try {
+          const result = FinancialService.voidOperationalExpense(data.expense_id, data.reason, session.user.username);
+          res.writeHead(200);
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
     // 36. GET /api/reports/income-statement (Laporan Laba Rugi Bulanan, Owner Only)
     if (pathname === '/api/reports/income-statement' && req.method === 'GET') {
       const token = extractToken();

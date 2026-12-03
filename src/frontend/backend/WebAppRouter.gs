@@ -675,6 +675,8 @@ const WebAppRouter = (function() {
         case "recordFundWithdrawal":
         case "auth/create-admin":
         case "createAdminAccount":
+        case "expenses/void":
+        case "voidExpense":
           if (!isOwner) {
             return formatResponse({
               success: false,
@@ -684,6 +686,13 @@ const WebAppRouter = (function() {
           }
 
           // Execute Owner Actions
+          if (action === "expenses/void" || action === "voidExpense") {
+            const expId = body.expense_id || params.expense_id;
+            const reason = body.reason || params.reason;
+            const voidRes = FinancialService.voidOperationalExpense(expId, reason, user.username);
+            return formatResponse(voidRes, voidRes.success ? 200 : 400);
+          }
+
           if (action === "reports/income-statement" || action === "getIncomeStatement") {
             const now = new Date();
             const repMonth = parseInt(params.month || body.month || (now.getMonth() + 1), 10);

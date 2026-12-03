@@ -154,6 +154,7 @@ const FinancialService = (function() {
 
       allExpenses.forEach(exp => {
         if (!exp.expense_date) return;
+        if (isVoidExpense(exp)) return;
         const expDate = new Date(exp.expense_date);
         if ((expDate.getMonth() + 1) === targetMonth && expDate.getFullYear() === targetYear) {
           const category = String(exp.category || "").trim().toUpperCase();
@@ -489,14 +490,82 @@ const FinancialService = (function() {
     });
 
     let totalAmount = 0;
-    filtered.forEach(function(e) { totalAmount += (parseFloat(e.amount) || 0); });
+    const enriched = filtered.map(function(e) {
+      const voidFlag = isVoidExpense(e);
+      if (!voidFlag) {
+        totalAmount += (parseFloat(e.amount) || 0);
+      }
+      return Object.assign({}, e, { is_void: voidFlag });
+    });
 
     return {
       success: true,
-      expenses: filtered,
-      count: filtered.length,
+      expenses: enriched,
+      count: enriched.length,
       total_amount: totalAmount
     };
+  }
+
+  function isVoidExpense(exp) {
+    if (!exp) return false;
+    const notesStr = String(exp.notes || "").trim();
+    const statusStr = String(exp.status || "").trim().toUpperCase();
+    return statusStr === "VOID" || notesStr.indexOf("[VOID") === 0;
+  }
+
+  /**
+   * Membatalkan (Void) Pengeluaran Operasional tanpa menghapus baris audit.
+   * Hanya diizinkan jika periode akuntansi masih OPEN.
+   *
+   * @param {string} expenseId
+   * @param {string} reason
+   * @param {string} [voidedBy]
+   * @return {Object} { success, expense_id, message }
+   */
+  function voidOperationalExpense(expenseId, reason, voidedBy) {
+    return DatabaseHelper.withLock(30000, function() {
+      if (!expenseId) throw new Error("ID pengeluaran wajib diisi.");
+      const cleanReason = String(reason || "").trim();
+      if (cleanReason.length < 3) {
+        throw new Error("Alasan pembatalan wajib diisi minimal 3 karakter.");
+      }
+
+      const existing = DatabaseHelper.getRowByPk("PENGELUARAN", "expense_id", expenseId);
+      if (!existing) {
+        throw new Error("Pengeluaran dengan ID '" + expenseId + "' tidak ditemukan.");
+      }
+      if (isVoidExpense(existing)) {
+        throw new Error("Pengeluaran '" + expenseId + "' sudah berstatus VOID (dibatalkan).");
+      }
+
+      const expDate = existing.expense_date ? new Date(existing.expense_date) : new Date();
+      if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
+        ClosingService.assertPeriodOpenForTransaction(expDate);
+      }
+
+      const actor = voidedBy || "OWNER";
+      const oldNotes = String(existing.notes || "").trim();
+      const voidTag = "[VOID: " + cleanReason + " | oleh " + actor + "]";
+      const newNotes = oldNotes ? (voidTag + " " + oldNotes) : voidTag;
+
+      DatabaseHelper.updateRowByPk("PENGELUARAN", "expense_id", expenseId, {
+        notes: newNotes
+      });
+
+      DatabaseHelper.logActivity(
+        actor,
+        "VOID_EXPENSE",
+        "FINANCE",
+        expenseId,
+        "Pembatalan (VOID) pengeluaran " + expenseId + " (Rp" + (Number(existing.amount) || 0) + ") — Alasan: " + cleanReason
+      );
+
+      return {
+        success: true,
+        expense_id: expenseId,
+        message: "Pengeluaran '" + expenseId + "' berhasil dibatalkan (VOID)."
+      };
+    });
   }
 
   /**
@@ -753,7 +822,8 @@ const FinancialService = (function() {
     getOpeningCashBalance: getOpeningCashBalance,
     NON_OPERATIONAL_CATEGORIES: NON_OPERATIONAL_CATEGORIES,
     recordOperationalExpense: recordOperationalExpense,
-    getExpensesList: getExpensesList
+    getExpensesList: getExpensesList,
+    voidOperationalExpense: voidOperationalExpense
   };
 
 })();
