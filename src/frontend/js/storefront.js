@@ -612,4 +612,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Checkout Button
   document.getElementById("checkoutWaBtn").addEventListener("click", checkoutViaWhatsApp);
+
+  // Load Storefront Contact & Brand Info from Settings
+  loadStorefrontSettings();
 });
+
+async function loadStorefrontSettings() {
+  try {
+    const res = await fetch('/api/storefront/settings');
+    const data = await res.json();
+    if (!data.success || !data.store_info) return;
+
+    const info = data.store_info;
+    const waEl = document.getElementById("footerWhatsapp");
+    const igEl = document.getElementById("footerInstagram");
+    const whEl = document.getElementById("footerWarehouse");
+
+    if (waEl && info.whatsapp_number) {
+      let digits = String(info.whatsapp_number).replace(/[^0-9]/g, "");
+      if (digits.startsWith("0")) digits = "62" + digits.slice(1);
+      const displayWa = digits.startsWith("62") ? ("+" + digits) : info.whatsapp_number;
+      waEl.innerHTML = `<a href="https://wa.me/${digits}" target="_blank" rel="noopener" style="color: #CBD5E1; text-decoration: none;">${displayWa}</a>`;
+    }
+    if (igEl && info.instagram_handle) {
+      const handle = info.instagram_handle.startsWith("@") ? info.instagram_handle : ("@" + info.instagram_handle);
+      const igUser = handle.replace(/^@/, "");
+      igEl.innerHTML = `<a href="https://instagram.com/${encodeURIComponent(igUser)}" target="_blank" rel="noopener" style="color: #CBD5E1; text-decoration: none;">${handle}</a>`;
+    }
+    if (whEl && info.warehouse_location) {
+      whEl.textContent = info.warehouse_location;
+    }
+  } catch (err) {
+    console.warn("Gagal memuat info kontak toko:", err);
+  }
+}

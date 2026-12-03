@@ -839,6 +839,31 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 13b. GET /api/storefront/settings (Public Storefront Contact & Brand Info)
+    if (pathname === '/api/storefront/settings' && req.method === 'GET') {
+      try {
+        const rows = DatabaseHelper.getAllRows("PENGATURAN");
+        const map = {};
+        rows.forEach(r => {
+          if (r.setting_key) map[r.setting_key] = r.setting_value;
+        });
+        res.writeHead(200);
+        res.end(JSON.stringify({
+          success: true,
+          store_info: {
+            store_name: map.STORE_NAME || "CrocsCircle.ID",
+            whatsapp_number: map.WHATSAPP_NUMBER || "6281234567890",
+            instagram_handle: map.INSTAGRAM_HANDLE || "@crocscircle.id",
+            warehouse_location: map.WAREHOUSE_LOCATION || "Jakarta & Tangerang"
+          }
+        }));
+      } catch (err) {
+        res.writeHead(400);
+        res.end(JSON.stringify({ success: false, error: err.message }));
+      }
+      return;
+    }
+
     // 14. GET /api/storefront/product (Public Product Detail)
     if (pathname === '/api/storefront/product' && req.method === 'GET') {
       try {
