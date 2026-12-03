@@ -231,14 +231,64 @@ const MIME_TYPES = {
 // Google Apps Script Live Database Bridge Configuration
 const GAS_WEBAPP_URL = process.env.GAS_WEBAPP_URL || 'https://script.google.com/macros/s/AKfycbxBMxGcb-GtocX4hgmgfzsXP9IGgwluTlEttuPsJk0xIay5q3Rjx-TFRw2q2T9XM9QfkQ/exec';
 const ENABLE_GAS_SYNC = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1' || process.env.USE_GAS === 'true';
+const SESSION_SECRET = process.env.SESSION_SECRET || 'CrocsCircle_Stateless_Session_Secret_2026';
 
-let storefrontCatalogCache = null;
-let storefrontCatalogCacheTime = 0;
-const CATALOG_CACHE_TTL_MS = 15000;
+let gasInitPromise = null;
+let gasSynced = false;
+let cachedGasToken = null;
+let cachedGasTokenExp = 0;
 
-function callGasProxy(payload) {
+function createStatelessToken(user) {
+  const payload = {
+    user_id: user.user_id,
+    username: user.username,
+    full_name: user.full_name,
+    role: user.role,
+    exp: user.expires_at ? new Date(user.expires_at).getTime() : (Date.now() + 8 * 60 * 60 * 1000)
+  };
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(b64).digest('base64url');
+  return 'cc1.' + b64 + '.' + sig;
+}
+
+function resolveToken(rawToken) {
+  if (!rawToken || typeof rawToken !== 'string') return rawToken;
+  const trimmed = rawToken.trim();
+  if (!trimmed.startsWith('cc1.')) return trimmed;
+
+  const parts = trimmed.split('.');
+  if (parts.length !== 3) return trimmed;
+
+  const b64 = parts[1];
+  const sig = parts[2];
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(b64).digest('base64url');
+  if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return trimmed;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+    if (!payload.user_id || !payload.exp || Date.now() > payload.exp) {
+      return trimmed;
+    }
+    const internalToken = crypto.createHash('sha256').update(trimmed).digest('hex');
+    const existingUser = DatabaseHelper.getRowByPk("USERS", "user_id", payload.user_id);
+    if (existingUser && existingUser.session_token !== internalToken) {
+      DatabaseHelper.updateRowByPk("USERS", "user_id", payload.user_id, {
+        session_token: internalToken,
+        session_expires_at: new Date(payload.exp)
+      });
+    }
+    return internalToken;
+  } catch (e) {
+    return trimmed;
+  }
+}
+
+function callGasProxy(payload, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const postData = JSON.stringify(payload);
+    const timer = setTimeout(() => reject(new Error('GAS request timeout')), timeoutMs);
     const reqGas = https.request(GAS_WEBAPP_URL, {
       method: 'POST',
       headers: {
@@ -250,19 +300,131 @@ function callGasProxy(payload) {
         let body = '';
         stream.on('data', chunk => body += chunk);
         stream.on('end', () => {
+          clearTimeout(timer);
           try { resolve(JSON.parse(body)); } catch (e) { resolve({ raw: body, success: true }); }
         });
       };
       if (gasRes.headers.location) {
-        https.get(gasRes.headers.location, handleStream);
+        https.get(gasRes.headers.location, handleStream).on('error', err => {
+          clearTimeout(timer);
+          reject(err);
+        });
       } else {
         handleStream(gasRes);
       }
     });
-    reqGas.on('error', reject);
+    reqGas.on('error', err => {
+      clearTimeout(timer);
+      reject(err);
+    });
     reqGas.write(postData);
     reqGas.end();
   });
+}
+
+async function getGasServiceToken() {
+  if (cachedGasToken && Date.now() < cachedGasTokenExp) return cachedGasToken;
+  const gasUser = process.env.GAS_SYNC_USER || 'hafiz';
+  const gasPass = process.env.GAS_SYNC_PASS || 'HafizOwner2026!';
+  const loginRes = await callGasProxy({ action: 'login', username: gasUser, password: gasPass }, 5000);
+  if (loginRes && loginRes.success && loginRes.token) {
+    cachedGasToken = loginRes.token;
+    cachedGasTokenExp = Date.now() + 4 * 60 * 60 * 1000;
+    return cachedGasToken;
+  }
+  return null;
+}
+
+async function syncGasDeleteProduct(productId) {
+  if (!ENABLE_GAS_SYNC || !productId) return;
+  try {
+    const gasToken = await getGasServiceToken();
+    if (!gasToken) return;
+    const delRes = await callGasProxy({ action: 'products/delete', token: gasToken, id: productId, product_id: productId }, 4000);
+    if (!delRes || !delRes.success) {
+      // Fallback if live GAS Web App hasn't been re-deployed with products/delete yet
+      await callGasProxy({ action: 'products/save', token: gasToken, product_id: productId, is_active: false, is_published: false }, 4000);
+    }
+  } catch (e) {}
+}
+
+async function syncGasSaveProduct(data) {
+  if (!ENABLE_GAS_SYNC) return;
+  try {
+    const gasToken = await getGasServiceToken();
+    if (!gasToken) return;
+    await callGasProxy({ action: 'products/save', token: gasToken, ...data }, 4000);
+  } catch (e) {}
+}
+
+async function syncGasSaveVariant(data) {
+  if (!ENABLE_GAS_SYNC) return;
+  try {
+    const gasToken = await getGasServiceToken();
+    if (!gasToken) return;
+    await callGasProxy({ action: 'variants/save', token: gasToken, ...data }, 4000);
+  } catch (e) {}
+}
+
+// Initial sync from Google Sheets to warm up products on cold start
+async function initSyncFromGAS() {
+  if (!ENABLE_GAS_SYNC || gasSynced) return;
+  try {
+    const cat = await callGasProxy({ action: 'storefront/catalog' }, 6000);
+    if (cat && cat.success && Array.isArray(cat.products) && cat.products.length > 0) {
+      const existing = ProductService.getProductsList();
+      if (!existing || existing.length === 0) {
+        cat.products.forEach(p => {
+          try {
+            ProductService.saveProduct({
+              product_id: p.product_id,
+              product_name: p.product_name,
+              category_id: p.category_id,
+              model: p.model,
+              description: p.description,
+              image_url: p.image_url,
+              is_active: true,
+              is_published: true
+            }, "SYSTEM_GAS_SYNC");
+            if (p.variants) {
+              p.variants.forEach(v => {
+                if (!v.variant_id || v.variant_id === 'VAR-DEFAULT') return;
+                ProductService.saveVariant({
+                  variant_id: v.variant_id,
+                  product_id: p.product_id,
+                  sku: v.sku,
+                  color: v.color,
+                  size: v.size,
+                  catalog_price: v.catalog_price
+                }, "SYSTEM_GAS_SYNC");
+                if (Number(v.available_stock) > 0) {
+                  const stk = DatabaseHelper.getRowByPk("STOK", "variant_id", v.variant_id);
+                  if (stk) {
+                    DatabaseHelper.updateRowByPk("STOK", "variant_id", v.variant_id, {
+                      owned_physical_stock: Number(v.available_stock),
+                      total_available_stock: Number(v.available_stock),
+                      updated_at: new Date()
+                    });
+                  }
+                }
+              });
+            }
+          } catch (e) {}
+        });
+      }
+    }
+    gasSynced = true;
+  } catch (err) {
+    gasSynced = true;
+  }
+}
+
+function ensureSyncedFromGAS() {
+  if (!ENABLE_GAS_SYNC || gasSynced) return Promise.resolve();
+  if (!gasInitPromise) {
+    gasInitPromise = initSyncFromGAS();
+  }
+  return gasInitPromise;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -316,12 +478,12 @@ const server = http.createServer(async (req, res) => {
     function extractToken() {
       const authHeader = req.headers['authorization'];
       if (authHeader && authHeader.startsWith('Bearer ')) {
-        return authHeader.substring(7).trim();
+        return resolveToken(authHeader.substring(7).trim());
       }
       if (req.headers['x-session-token']) {
-        return req.headers['x-session-token'].trim();
+        return resolveToken(req.headers['x-session-token'].trim());
       }
-      return parsedUrl.query.token || null;
+      return parsedUrl.query.token ? resolveToken(parsedUrl.query.token) : null;
     }
 
     // 0. Google Apps Script Web App Gateway (/exec & /api/gas)
@@ -354,20 +516,17 @@ const server = http.createServer(async (req, res) => {
 
     // 1. POST /api/login
     if (pathname === '/api/login' && req.method === 'POST') {
-      getRequestBody(async data => {
-        if (ENABLE_GAS_SYNC) {
-          try {
-            const gasRes = await callGasProxy({ action: 'login', username: data.username, password: data.password });
-            if (gasRes && gasRes.success) {
-              res.writeHead(200);
-              res.end(JSON.stringify(gasRes));
-              return;
-            }
-          } catch (e) {
-            console.warn("GAS login fallback:", e.message);
-          }
-        }
+      getRequestBody(data => {
         const result = AdminController.login(data.username, data.password);
+        if (result.success && result.user) {
+          const statelessToken = createStatelessToken(result.user);
+          const internalToken = crypto.createHash('sha256').update(statelessToken).digest('hex');
+          DatabaseHelper.updateRowByPk("USERS", "user_id", result.user.user_id, {
+            session_token: internalToken,
+            session_expires_at: new Date(result.user.expires_at)
+          });
+          result.token = statelessToken;
+        }
         res.writeHead(result.success ? 200 : 401);
         res.end(JSON.stringify(result));
       });
@@ -377,18 +536,6 @@ const server = http.createServer(async (req, res) => {
     // 2. GET /api/session
     if (pathname === '/api/session' && req.method === 'GET') {
       const token = extractToken();
-      if (ENABLE_GAS_SYNC && token) {
-        try {
-          const gasRes = await callGasProxy({ action: 'auth/session', token: token });
-          if (gasRes && gasRes.success) {
-            res.writeHead(200);
-            res.end(JSON.stringify(gasRes));
-            return;
-          }
-        } catch (e) {
-          console.warn("GAS session fallback:", e.message);
-        }
-      }
       const result = AdminController.getSessionUser(token);
       res.writeHead(result.success ? 200 : 401);
       res.end(JSON.stringify(result));
@@ -397,13 +544,8 @@ const server = http.createServer(async (req, res) => {
 
     // 3. POST /api/logout
     if (pathname === '/api/logout' && req.method === 'POST') {
-      getRequestBody(async data => {
-        const token = data.token || extractToken();
-        if (ENABLE_GAS_SYNC && token) {
-          try {
-            await callGasProxy({ action: 'auth/logout', token: token });
-          } catch (e) {}
-        }
+      getRequestBody(data => {
+        const token = data.token ? resolveToken(data.token) : extractToken();
         const result = AdminController.logout(token);
         res.writeHead(200);
         res.end(JSON.stringify(result));
@@ -413,21 +555,10 @@ const server = http.createServer(async (req, res) => {
 
     // 4. GET /api/dashboard
     if (pathname === '/api/dashboard' && req.method === 'GET') {
+      await ensureSyncedFromGAS();
       const token = extractToken();
       const month = parsedUrl.query.month;
       const year = parsedUrl.query.year;
-      if (ENABLE_GAS_SYNC && token) {
-        try {
-          const gasRes = await callGasProxy({ action: 'dashboard/data', token: token, month: month, year: year });
-          if (gasRes && gasRes.success) {
-            res.writeHead(200);
-            res.end(JSON.stringify(gasRes));
-            return;
-          }
-        } catch (e) {
-          console.warn("GAS dashboard fallback:", e.message);
-        }
-      }
       const result = AdminController.getDashboardData(token, month, year);
       res.writeHead(result.success ? 200 : (result.statusCode || 400));
       res.end(JSON.stringify(result));
@@ -436,19 +567,8 @@ const server = http.createServer(async (req, res) => {
 
     // 5. GET /api/products
     if (pathname === '/api/products' && req.method === 'GET') {
+      await ensureSyncedFromGAS();
       const token = extractToken();
-      if (ENABLE_GAS_SYNC && token) {
-        try {
-          const gasRes = await callGasProxy({ action: 'products/list', token: token, ...parsedUrl.query });
-          if (gasRes && gasRes.success) {
-            res.writeHead(200);
-            res.end(JSON.stringify(gasRes));
-            return;
-          }
-        } catch (e) {
-          console.warn("GAS products list fallback:", e.message);
-        }
-      }
       const result = AdminController.getProducts(token, parsedUrl.query);
       res.writeHead(result.success ? 200 : (result.statusCode || 400));
       res.end(JSON.stringify(result));
@@ -457,19 +577,8 @@ const server = http.createServer(async (req, res) => {
 
     // 6. GET /api/products/detail
     if (pathname === '/api/products/detail' && req.method === 'GET') {
+      await ensureSyncedFromGAS();
       const token = extractToken();
-      if (ENABLE_GAS_SYNC && token) {
-        try {
-          const gasRes = await callGasProxy({ action: 'products/detail', token: token, id: parsedUrl.query.id });
-          if (gasRes && gasRes.success) {
-            res.writeHead(200);
-            res.end(JSON.stringify(gasRes));
-            return;
-          }
-        } catch (e) {
-          console.warn("GAS product detail fallback:", e.message);
-        }
-      }
       const result = AdminController.getProductDetail(token, parsedUrl.query.id);
       res.writeHead(result.success ? 200 : (result.statusCode || 400));
       res.end(JSON.stringify(result));
@@ -479,21 +588,13 @@ const server = http.createServer(async (req, res) => {
     // 7. POST /api/products (Create / Update Product)
     if (pathname === '/api/products' && req.method === 'POST') {
       getRequestBody(async data => {
+        await ensureSyncedFromGAS();
         const token = extractToken();
-        storefrontCatalogCache = null; // Clear cache
-        if (ENABLE_GAS_SYNC && token) {
-          try {
-            const gasRes = await callGasProxy({ action: 'products/save', token: token, ...data });
-            if (gasRes && gasRes.success) {
-              res.writeHead(200);
-              res.end(JSON.stringify(gasRes));
-              return;
-            }
-          } catch (e) {
-            console.warn("GAS save product fallback:", e.message);
-          }
-        }
         const result = AdminController.saveProduct(token, data);
+        if (result.success && ENABLE_GAS_SYNC) {
+          const syncPayload = Object.assign({}, data, { product_id: result.product_id || data.product_id });
+          await syncGasSaveProduct(syncPayload);
+        }
         res.writeHead(result.success ? 200 : (result.statusCode || 400));
         res.end(JSON.stringify(result));
       });
@@ -503,22 +604,13 @@ const server = http.createServer(async (req, res) => {
     // 7b. DELETE /api/products or POST /api/products/delete (Delete Product)
     if ((pathname === '/api/products' && req.method === 'DELETE') || (pathname === '/api/products/delete' && req.method === 'POST')) {
       getRequestBody(async data => {
+        await ensureSyncedFromGAS();
         const token = extractToken();
         const productId = parsedUrl.query.product_id || data.product_id;
-        storefrontCatalogCache = null; // Clear cache
-        if (ENABLE_GAS_SYNC && token) {
-          try {
-            const gasRes = await callGasProxy({ action: 'products/delete', token: token, id: productId, product_id: productId });
-            if (gasRes && gasRes.success) {
-              res.writeHead(200);
-              res.end(JSON.stringify(gasRes));
-              return;
-            }
-          } catch (e) {
-            console.warn("GAS delete product fallback:", e.message);
-          }
-        }
         const result = AdminController.deleteProduct(token, productId);
+        if (result.success && ENABLE_GAS_SYNC) {
+          await syncGasDeleteProduct(productId);
+        }
         res.writeHead(result.success ? 200 : (result.statusCode || 400));
         res.end(JSON.stringify(result));
       });
@@ -568,21 +660,13 @@ const server = http.createServer(async (req, res) => {
     // 8. POST /api/variants (Create / Update Variant)
     if (pathname === '/api/variants' && req.method === 'POST') {
       getRequestBody(async data => {
+        await ensureSyncedFromGAS();
         const token = extractToken();
-        storefrontCatalogCache = null; // Clear cache
-        if (ENABLE_GAS_SYNC && token) {
-          try {
-            const gasRes = await callGasProxy({ action: 'variants/save', token: token, ...data });
-            if (gasRes && gasRes.success) {
-              res.writeHead(200);
-              res.end(JSON.stringify(gasRes));
-              return;
-            }
-          } catch (e) {
-            console.warn("GAS save variant fallback:", e.message);
-          }
-        }
         const result = AdminController.saveVariant(token, data);
+        if (result.success && ENABLE_GAS_SYNC) {
+          const syncPayload = Object.assign({}, data, { variant_id: result.variant_id || data.variant_id });
+          await syncGasSaveVariant(syncPayload);
+        }
         res.writeHead(result.success ? 200 : (result.statusCode || 400));
         res.end(JSON.stringify(result));
       });
@@ -592,41 +676,31 @@ const server = http.createServer(async (req, res) => {
     // 8b. POST /api/variants/batch (Create Multiple Variants at Once)
     if (pathname === '/api/variants/batch' && req.method === 'POST') {
       getRequestBody(async data => {
+        await ensureSyncedFromGAS();
         const token = extractToken();
         const variants = data.variants || [];
-        storefrontCatalogCache = null; // Clear cache
         if (!Array.isArray(variants) || variants.length === 0) {
           res.writeHead(400);
           res.end(JSON.stringify({ success: false, error: "Daftar varian kosong." }));
           return;
         }
-        if (ENABLE_GAS_SYNC && token) {
-          try {
-            const results = [];
-            for (const v of variants) {
-              const gasRes = await callGasProxy({ action: 'variants/save', token: token, ...v });
-              results.push(gasRes);
-            }
-            res.writeHead(200);
-            res.end(JSON.stringify({
-              success: true,
-              createdCount: results.length,
-              results: results
-            }));
-            return;
-          } catch (e) {
-            console.warn("GAS batch variants fallback:", e.message);
-          }
-        }
         const results = [];
         const errors = [];
+        const gasSyncPromises = [];
         for (const v of variants) {
           const resV = AdminController.saveVariant(token, v);
           if (resV.success) {
             results.push(resV);
+            if (ENABLE_GAS_SYNC) {
+              const syncPayload = Object.assign({}, v, { variant_id: resV.variant_id || v.variant_id });
+              gasSyncPromises.push(syncGasSaveVariant(syncPayload));
+            }
           } else {
             errors.push({ sku: v.sku, error: resV.error });
           }
+        }
+        if (gasSyncPromises.length > 0) {
+          await Promise.allSettled(gasSyncPromises);
         }
         res.writeHead(errors.length > 0 && results.length === 0 ? 400 : 200);
         res.end(JSON.stringify({
@@ -719,6 +793,7 @@ const server = http.createServer(async (req, res) => {
 
     // 9. GET /api/inventory
     if (pathname === '/api/inventory' && req.method === 'GET') {
+      await ensureSyncedFromGAS();
       const token = extractToken();
       const result = AdminController.getInventory(token, parsedUrl.query);
       res.writeHead(result.success ? 200 : (result.statusCode || 400));
@@ -749,18 +824,6 @@ const server = http.createServer(async (req, res) => {
     // 12. GET /api/metadata (Categories & Vendors)
     if (pathname === '/api/metadata' && req.method === 'GET') {
       const token = extractToken();
-      if (ENABLE_GAS_SYNC && token) {
-        try {
-          const gasRes = await callGasProxy({ action: 'metadata/master', token: token });
-          if (gasRes && gasRes.success) {
-            res.writeHead(200);
-            res.end(JSON.stringify(gasRes));
-            return;
-          }
-        } catch (e) {
-          console.warn("GAS metadata fallback:", e.message);
-        }
-      }
       const result = AdminController.getMasterMetadata(token);
       res.writeHead(result.success ? 200 : (result.statusCode || 400));
       res.end(JSON.stringify(result));
@@ -769,26 +832,7 @@ const server = http.createServer(async (req, res) => {
 
     // 13. GET /api/storefront/catalog (Public Customer Catalog)
     if (pathname === '/api/storefront/catalog' && req.method === 'GET') {
-      const now = Date.now();
-      if (ENABLE_GAS_SYNC) {
-        if (storefrontCatalogCache && (now - storefrontCatalogCacheTime < CATALOG_CACHE_TTL_MS)) {
-          res.writeHead(200);
-          res.end(JSON.stringify(storefrontCatalogCache));
-          return;
-        }
-        try {
-          const gasRes = await callGasProxy({ action: 'storefront/catalog', ...parsedUrl.query });
-          if (gasRes && gasRes.success) {
-            storefrontCatalogCache = gasRes;
-            storefrontCatalogCacheTime = now;
-            res.writeHead(200);
-            res.end(JSON.stringify(gasRes));
-            return;
-          }
-        } catch (e) {
-          console.warn("GAS catalog fallback:", e.message);
-        }
-      }
+      await ensureSyncedFromGAS();
       const result = StorefrontService.getCatalog(parsedUrl.query);
       res.writeHead(result.success ? 200 : 400);
       res.end(JSON.stringify(result));

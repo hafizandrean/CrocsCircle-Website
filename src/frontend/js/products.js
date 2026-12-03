@@ -334,6 +334,13 @@ window.confirmDeleteProduct = async function(productId, productName) {
       }
     });
     const result = await res.json();
+    if (res.status === 401) {
+      alert("Sesi Anda telah berakhir. Silakan login kembali.");
+      sessionStorage.removeItem("crocscircle_admin_token");
+      sessionStorage.removeItem("crocscircle_admin_user");
+      window.location.href = "login.html";
+      return;
+    }
     if (result.success) {
       alert(`Produk "${productName}" berhasil dihapus.`);
       await loadProductsList();
