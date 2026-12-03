@@ -127,11 +127,13 @@ async function loadCatalog() {
 function showEmptyState(message) {
   const grid = document.getElementById("productGrid");
   if (!grid) return;
+  const hasActiveFilter = Boolean((searchQuery && searchQuery.trim()) || currentTab !== "ALL" || selectedCategory !== "ALL" || selectedSize !== "ALL");
   grid.innerHTML = `
     <div style="grid-column: 1 / -1; text-align: center; padding: 4rem 1rem; color: var(--text-muted);">
       <i class="fa-solid fa-box-open" style="font-size: 3rem; margin-bottom: 1rem; color: #CBD5E1;"></i>
       <h3 style="font-size: 1.2rem; color: var(--text-main); margin-bottom: 0.5rem;">${message || "Produk Tidak Ditemukan"}</h3>
-      <p style="font-size: 0.85rem;">Coba gunakan kata kunci lain atau pilih filter yang berbeda.</p>
+      <p style="font-size: 0.85rem; margin-bottom: ${hasActiveFilter ? '1rem' : '0'};">Coba gunakan kata kunci lain atau pilih filter yang berbeda.</p>
+      ${hasActiveFilter ? `<button type="button" onclick="quickFilterCatalog('TAB', 'ALL')" style="background: #0B0B0D; color: #fff; border: none; padding: 0.55rem 1.25rem; border-radius: 4px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">Tampilkan Semua Produk</button>` : ''}
     </div>
   `;
 }
@@ -621,8 +623,14 @@ window.quickFilterCatalog = function(mode, value) {
   if (mode === "TAB") {
     currentTab = value || "ALL";
     searchQuery = "";
+    selectedCategory = "ALL";
+    selectedSize = "ALL";
     const searchEl = document.getElementById("searchInput");
     if (searchEl) searchEl.value = "";
+    const catEl = document.getElementById("categoryFilter");
+    if (catEl) catEl.value = "ALL";
+    const szEl = document.getElementById("sizeFilter");
+    if (szEl) szEl.value = "ALL";
     document.querySelectorAll(".catalog-tabs .tab-btn").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.tab === currentTab);
     });
