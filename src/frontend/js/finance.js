@@ -5,8 +5,8 @@ const FIN_STATE = {
   token: null,
   user: null,
   activeTab: "income",
-  currentMonth: 11,
-  currentYear: 2026,
+  currentMonth: new Date().getMonth() + 1,
+  currentYear: new Date().getFullYear(),
   previewData: null
 };
 
@@ -58,6 +58,31 @@ document.addEventListener("DOMContentLoaded", async () => {
     FIN_STATE.user = sessionData.user;
     document.getElementById("userFullName").innerText = sessionData.user.full_name || sessionData.user.username;
     document.getElementById("userAvatar").innerText = (sessionData.user.full_name || sessionData.user.username).charAt(0).toUpperCase();
+
+    // Initialize month/year selector: restore last selected period or default to current month/year
+    const now = new Date();
+    const savedMonth = sessionStorage.getItem("crocscircle_fin_month");
+    const savedYear = sessionStorage.getItem("crocscircle_fin_year");
+    const initMonth = savedMonth ? parseInt(savedMonth, 10) : (now.getMonth() + 1);
+    const initYear = savedYear ? parseInt(savedYear, 10) : now.getFullYear();
+
+    const monthEl = document.getElementById("filterMonth");
+    const yearEl = document.getElementById("filterYear");
+    if (yearEl) {
+      const hasYear = Array.from(yearEl.options).some(opt => parseInt(opt.value, 10) === initYear);
+      if (!hasYear) {
+        const opt = document.createElement("option");
+        opt.value = String(initYear);
+        opt.textContent = String(initYear);
+        yearEl.appendChild(opt);
+      }
+      yearEl.value = String(initYear);
+    }
+    if (monthEl) {
+      monthEl.value = String(initMonth);
+    }
+    FIN_STATE.currentMonth = initMonth;
+    FIN_STATE.currentYear = initYear;
 
     // Check URL hash for tab switching
     handleHashNav();
@@ -131,6 +156,8 @@ async function loadAllFinancialData() {
   const y = parseInt(document.getElementById("filterYear").value, 10);
   FIN_STATE.currentMonth = m;
   FIN_STATE.currentYear = y;
+  sessionStorage.setItem("crocscircle_fin_month", String(m));
+  sessionStorage.setItem("crocscircle_fin_year", String(y));
 
   const authHeader = { 'Authorization': `Bearer ${FIN_STATE.token}` };
   const periodId = `PER-${y}-${m < 10 ? '0' + m : m}`;
