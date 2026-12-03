@@ -8,27 +8,38 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/storefront-crocs.css?v=1.0">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
 
-  <!-- Top Announcement Bar -->
-  <div style="background: #0F2824; color: #8DF7E1; font-size: 0.78rem; text-align: center; padding: 6px 1rem; font-weight: 600; letter-spacing: 0.3px;">
-    🚀 100% Original Guaranteed • Ready Stock Kirim Hari Ini • Pre-Order Best Price • WhatsApp Order
+  <!-- Top Announcement Bar (Crocs.co.id style + CrocsCircle Black/Red Theme) -->
+  <div class="crocs-top-bar">
+    100% ORIGINAL AUTHENTIC • READY STOCK &amp; PRE-ORDER • INSTANT WHATSAPP CHECKOUT
   </div>
 
   <!-- Navbar -->
   <header class="navbar">
     <div class="nav-container">
       <a href="index.html" class="brand-logo">
-        <i class="fa-solid fa-circle-notch" style="color: var(--accent);"></i>
-        CrocsCircle<span style="color: var(--accent);">.ID</span>
+        <img src="assets/crocscircle-logo.png" alt="CrocsCircle.ID">
+        <span>crocscircle<span style="color: var(--accent);">.id</span></span>
         <span class="brand-badge">AUTHENTIC</span>
       </a>
 
+      <ul class="crocs-nav-links">
+        <li><a onclick="quickFilterCatalog('TAB', 'ALL')">Semua</a></li>
+        <li><a onclick="quickFilterCatalog('SEARCH', 'Classic')">Classic</a></li>
+        <li><a onclick="quickFilterCatalog('SEARCH', 'Collab')">Collab</a></li>
+        <li><a onclick="quickFilterCatalog('SEARCH', 'Platform')">Platform</a></li>
+        <li><a onclick="quickFilterCatalog('SEARCH', 'Jibbitz')">Jibbitz</a></li>
+        <li><a onclick="quickFilterCatalog('TAB', 'READY')">Ready Stock</a></li>
+        <li><a class="nav-highlight" onclick="quickFilterCatalog('TAB', 'PO')">Pre-Order (PO)</a></li>
+      </ul>
+
       <div class="nav-search">
         <i class="fa-solid fa-magnifying-glass search-icon"></i>
-        <input type="text" id="searchInput" placeholder="Cari model Crocs (Classic, Echo, Mega Crush, Jibbitz)...">
+        <input type="text" id="searchInput" placeholder="Cari model Crocs (Classic, Echo, Collab)...">
       </div>
 
       <div class="nav-actions">
@@ -41,24 +52,83 @@
     </div>
   </header>
 
+  <!-- Promo Strip -->
+  <div class="crocs-promo-strip">
+    <strong>Simple Steps, Bold Style.</strong> • Konsultasi ukuran gratis &amp; jaminan 100% Original.
+  </div>
+
   <!-- Hero Banner -->
   <section class="hero-banner">
-    <div class="hero-content">
-      <span class="hero-tagline">Curated Footwear Collection</span>
-      <h1 class="hero-title">Step into Comfort with Authentic Crocs</h1>
-      <p class="hero-desc">Koleksi terlengkap Crocs original siap kirim (Ready Stock) dan pesanan khusus Pre-Order (PO) dengan jaminan uang kembali 100% jika terbukti fake.</p>
-      
-      <div class="hero-features">
-        <div class="hero-feat-item"><i class="fa-solid fa-shield-halved" style="color: var(--accent);"></i> 100% Original Authentic</div>
-        <div class="hero-feat-item"><i class="fa-solid fa-truck-fast" style="color: var(--accent);"></i> Ready Stock Langsung Kirim</div>
-        <div class="hero-feat-item"><i class="fa-solid fa-calendar-check" style="color: var(--accent);"></i> Pre-Order DP Mulai 50%</div>
-        <div class="hero-feat-item"><i class="fa-brands fa-whatsapp" style="color: #25D366;"></i> Instant WhatsApp Checkout</div>
+    <div class="hero-inner">
+      <div>
+        <span class="hero-tagline">CrocsCircle.ID Official Catalog</span>
+        <h1 class="hero-title">Simple Steps,<br>Bold Style.</h1>
+        <p class="hero-desc">Koleksi Crocs Classic, Platform, Echo, hingga edisi Collab eksklusif. Tersedia Ready Stock siap kirim dan Pre-Order (PO) DP mulai 50%.</p>
+        <div class="hero-cta-row">
+          <button type="button" class="btn-hero-primary" onclick="quickFilterCatalog('TAB', 'ALL')">
+            Belanja Sekarang
+          </button>
+          <button type="button" class="btn-hero-outline" onclick="quickFilterCatalog('TAB', 'PO')">
+            Lihat Pre-Order (PO)
+          </button>
+        </div>
+      </div>
+
+      <div class="hero-brand-card">
+        <img src="assets/crocscircle-logo.png" alt="CrocsCircle.ID Logo">
+        <div style="font-size: 1rem; font-weight: 900; letter-spacing: 0.4px; margin-bottom: 4px;">CROCSCIRCLE.ID</div>
+        <div style="font-size: 0.78rem; color: #FCA5A5; font-weight: 600; margin-bottom: 0.85rem;">Curated Authentic Crocs &amp; Jibbitz</div>
+        <div style="display: flex; justify-content: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.7rem; color: #E5E7EB;">
+          <span style="background: rgba(255,255,255,0.1); padding: 4px 10px; border-radius: 999px;">✓ 100% Authentic</span>
+          <span style="background: rgba(255,255,255,0.1); padding: 4px 10px; border-radius: 999px;">⚡ Fast Shipping</span>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- Main Shop Section -->
-  <main class="main-container">
+  <!-- Category Quick Strip (Crocs.co.id style) -->
+  <section class="crocs-category-strip">
+    <div class="category-strip-grid">
+      <div class="cat-tile" onclick="quickFilterCatalog('SEARCH', 'Classic')">
+        <div class="cat-tile-icon"><i class="fa-solid fa-shoe-prints"></i></div>
+        <div class="cat-tile-label">Classic</div>
+        <div class="cat-tile-sub">Ikonik &amp; Nyaman</div>
+      </div>
+      <div class="cat-tile" onclick="quickFilterCatalog('SEARCH', 'Collab')">
+        <div class="cat-tile-icon"><i class="fa-solid fa-star"></i></div>
+        <div class="cat-tile-label">Collab</div>
+        <div class="cat-tile-sub">Limited Edition</div>
+      </div>
+      <div class="cat-tile" onclick="quickFilterCatalog('SEARCH', 'Platform')">
+        <div class="cat-tile-icon"><i class="fa-solid fa-layer-group"></i></div>
+        <div class="cat-tile-label">Platform</div>
+        <div class="cat-tile-sub">Elevated Style</div>
+      </div>
+      <div class="cat-tile" onclick="quickFilterCatalog('SEARCH', 'Echo')">
+        <div class="cat-tile-icon"><i class="fa-solid fa-bolt"></i></div>
+        <div class="cat-tile-label">Echo</div>
+        <div class="cat-tile-sub">Streetwear Fit</div>
+      </div>
+      <div class="cat-tile" onclick="quickFilterCatalog('SEARCH', 'Sandal')">
+        <div class="cat-tile-icon"><i class="fa-solid fa-sun"></i></div>
+        <div class="cat-tile-label">Sandal</div>
+        <div class="cat-tile-sub">Santai Harian</div>
+      </div>
+      <div class="cat-tile" onclick="quickFilterCatalog('SEARCH', 'Jibbitz')">
+        <div class="cat-tile-icon"><i class="fa-solid fa-icons"></i></div>
+        <div class="cat-tile-label">Jibbitz</div>
+        <div class="cat-tile-sub">Pin &amp; Aksesoris</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Shop Section (Crocs.co.id Showcase Container) -->
+  <main class="catalog-showcase-wrap" id="catalogSection">
+    <div class="section-heading-bar">
+      <h2>Katalog Produk</h2>
+      <p>Pilih model &amp; ukuran favoritmu, lalu checkout langsung via WhatsApp</p>
+    </div>
+
     <div class="shop-toolbar">
       <!-- Tabs Ready Stock vs PO -->
       <div class="catalog-tabs">
@@ -96,6 +166,106 @@
       <!-- Rendered dynamically via storefront.js -->
     </div>
   </main>
+
+  <!-- Trending Collab Collection (Inspired by Crocs.co.id + CrocsCircle IG Collab Poster) -->
+  <section class="collab-section">
+    <div class="section-heading-bar">
+      <h2>Trending Collab Collection</h2>
+      <p>Klik seri kolaborasi favoritmu untuk langsung mencari produknya</p>
+    </div>
+    <div class="collab-grid">
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Spiderman')">
+        <div>
+          <div class="collab-card-title">Marvel Spiderman</div>
+          <div class="collab-card-sub">Neo &amp; Brand New Day</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'McQueen')">
+        <div>
+          <div class="collab-card-title">Lightning McQueen</div>
+          <div class="collab-card-sub">Disney Pixar Cars</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Star')">
+        <div>
+          <div class="collab-card-title">Star Wars</div>
+          <div class="collab-card-sub">Galactic Edition</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Loopy')">
+        <div>
+          <div class="collab-card-title">Zanmang Loopy</div>
+          <div class="collab-card-sub">Pink Cute Edition</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Snoopy')">
+        <div>
+          <div class="collab-card-title">Peanuts Snoopy</div>
+          <div class="collab-card-sub">Classic White Collab</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Bape')">
+        <div>
+          <div class="collab-card-title">BAPE Camo</div>
+          <div class="collab-card-sub">Streetwear Exclusive</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Batman')">
+        <div>
+          <div class="collab-card-title">DC Batman</div>
+          <div class="collab-card-sub">Batmobile Classic</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+      <div class="collab-card" onclick="quickFilterCatalog('SEARCH', 'Lego')">
+        <div>
+          <div class="collab-card-title">LEGO Edition</div>
+          <div class="collab-card-sub">Playful Brick Style</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color: var(--accent);"></i>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4-Column Trust Strip (like Crocs.co.id above footer) -->
+  <section class="trust-strip">
+    <div class="trust-grid">
+      <div class="trust-item">
+        <div class="trust-icon-box"><i class="fa-solid fa-shield-halved"></i></div>
+        <div>
+          <div class="trust-title">100% Original Authentic</div>
+          <div class="trust-desc">Produk Crocs asli pilihan dengan jaminan kualitas terbaik.</div>
+        </div>
+      </div>
+      <div class="trust-item">
+        <div class="trust-icon-box"><i class="fa-solid fa-truck-fast"></i></div>
+        <div>
+          <div class="trust-title">Ready Stock Siap Kirim</div>
+          <div class="trust-desc">Pengiriman cepat langsung dari warehouse resmi kami.</div>
+        </div>
+      </div>
+      <div class="trust-item">
+        <div class="trust-icon-box"><i class="fa-solid fa-calendar-check"></i></div>
+        <div>
+          <div class="trust-title">Pre-Order DP 50%</div>
+          <div class="trust-desc">Bisa pesan seri incaran atau ukuran khusus via sistem PO.</div>
+        </div>
+      </div>
+      <div class="trust-item">
+        <div class="trust-icon-box"><i class="fa-brands fa-whatsapp"></i></div>
+        <div>
+          <div class="trust-title">Checkout Instan WhatsApp</div>
+          <div class="trust-desc">Konfirmasi stok &amp; konsultasi ukuran langsung dengan admin.</div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- Cart Drawer -->
   <div class="drawer-backdrop" id="cartBackdrop"></div>
@@ -160,13 +330,14 @@
   </div>
 
   <!-- Footer -->
-  <footer style="background: #0F2824; color: #94A3B8; padding: 3rem 1.5rem 2rem; margin-top: 4rem; border-top: 1px solid rgba(255,255,255,0.08);">
+  <footer class="crocs-footer">
     <div style="max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2rem;">
       <div>
         <div class="brand-logo" style="color: #fff; margin-bottom: 0.75rem;">
-          <i class="fa-solid fa-circle-notch" style="color: var(--accent);"></i> CrocsCircle<span style="color: var(--accent);">.ID</span>
+          <img src="assets/crocscircle-logo.png" alt="CrocsCircle.ID" style="width: 34px; height: 34px; border-color: var(--accent);">
+          <span>crocscircle<span style="color: var(--accent);">.id</span></span>
         </div>
-        <p style="font-size: 0.85rem; line-height: 1.6; color: #CBD5E1;">Toko Crocs terpercaya dengan pilihan Ready Stock terlengkap dan layanan Pre-Order eksklusif dengan harga terbaik se-Indonesia.</p>
+        <p style="font-size: 0.85rem; line-height: 1.6; color: #D1D5DB;">Simple Steps, Bold Style. Pilihan Crocs Ready Stock dan Pre-Order eksklusif terpercaya di Indonesia.</p>
       </div>
       <div>
         <h4 style="color: #fff; font-size: 0.95rem; margin-bottom: 0.75rem;">Layanan Customer</h4>

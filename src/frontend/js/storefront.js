@@ -617,6 +617,29 @@ document.addEventListener("DOMContentLoaded", () => {
   loadStorefrontSettings();
 });
 
+window.quickFilterCatalog = function(mode, value) {
+  if (mode === "TAB") {
+    currentTab = value || "ALL";
+    searchQuery = "";
+    const searchEl = document.getElementById("searchInput");
+    if (searchEl) searchEl.value = "";
+    document.querySelectorAll(".catalog-tabs .tab-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.tab === currentTab);
+    });
+  } else if (mode === "SEARCH") {
+    currentTab = "ALL";
+    searchQuery = value || "";
+    const searchEl = document.getElementById("searchInput");
+    if (searchEl) searchEl.value = searchQuery;
+    document.querySelectorAll(".catalog-tabs .tab-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.tab === "ALL");
+    });
+  }
+  renderProducts();
+  const sec = document.getElementById("catalogSection");
+  if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
 async function loadStorefrontSettings() {
   try {
     const res = await fetch('/api/storefront/settings');
