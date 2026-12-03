@@ -186,6 +186,21 @@ loadBackendFile('WebAppRouter.gs', 'WebAppRouter');
 // Initialize Database & Default Accounts
 initializeCrocsCircleDatabase();
 
+// Update VND-DZAKI consignment terms to flat Rp10.000 store commission (matching other consignment partners)
+try {
+  const dzaki = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", "VND-DZAKI");
+  if (dzaki) {
+    DatabaseHelper.updateRowByPk("VENDORS", "vendor_id", "VND-DZAKI", {
+      fixed_vendor_share: 0,
+      default_consignment_fee: 10000,
+      consignment_fee_type: "FIXED_PER_UNIT",
+      min_selling_price: 0,
+      notes: "Partner konsinyasi & supplier stok CrocsCircle. Komisi toko Rp10.000/pasang.",
+      updated_at: new Date()
+    });
+  }
+} catch (e) {}
+
 // Seed initial Owner 1 (Hafiz), Owner 2 (Harits), and Admin 1 (Admin Operasional)
 try {
   AuthService.setupOwnerAccount("hafiz", "Hafiz Owner", "HafizOwner2026!");
