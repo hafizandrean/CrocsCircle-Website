@@ -178,6 +178,65 @@ function populateVendorDropdowns() {
   }
 }
 
+function openQuickAddVendorModal() {
+  document.getElementById('newVendorName').value = '';
+  document.getElementById('newVendorPic').value = '';
+  document.getElementById('newVendorPhone').value = '';
+  document.getElementById('newVendorType').value = 'BUY_STOCK_FROM_VENDOR';
+  document.getElementById('quickAddVendorModal').style.display = 'flex';
+}
+
+function closeQuickAddVendorModal() {
+  document.getElementById('quickAddVendorModal').style.display = 'none';
+}
+
+async function submitQuickAddVendor() {
+  const vendorName = document.getElementById('newVendorName').value.trim();
+  const contactPerson = document.getElementById('newVendorPic').value.trim() || '-';
+  const phone = document.getElementById('newVendorPhone').value.trim() || '-';
+  const coopType = document.getElementById('newVendorType').value;
+
+  if (!vendorName) {
+    alert('Nama Supplier / Vendor wajib diisi.');
+    return;
+  }
+
+  const btn = document.getElementById('submitNewVendorBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...';
+
+  try {
+    const res = await fetch('/api/vendors/create', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + currentToken
+      },
+      body: JSON.stringify({
+        vendor_name: vendorName,
+        contact_person: contactPerson,
+        phone: phone,
+        cooperation_type: coopType
+      })
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || 'Gagal menambah supplier.');
+
+    vendorsList.push(data.vendor);
+    populateVendorDropdowns();
+    const sel = document.getElementById('newInvoiceVendor');
+    if (sel) sel.value = data.vendor.vendor_id;
+
+    closeQuickAddVendorModal();
+    alert(`Supplier "${data.vendor.vendor_name}" berhasil ditambahkan dan langsung dipilih!`);
+  } catch (err) {
+    alert('Gagal menambah supplier: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-save"></i> Simpan Supplier';
+  }
+}
+
 // ============================================================
 // PURCHASES LIST & FILTERS
 // ============================================================

@@ -1837,6 +1837,41 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 45b. POST /api/vendors/create (Tambah Supplier / Vendor Baru, Owner Only)
+    if (pathname === '/api/vendors/create' && req.method === 'POST') {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) {
+        res.writeHead(401);
+        res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." }));
+        return;
+      }
+      if (session.user.role !== 'OWNER') {
+        res.writeHead(403);
+        res.end(JSON.stringify({ success: false, error: "Akses ditolak: Hanya Owner yang dapat menambah supplier/vendor baru." }));
+        return;
+      }
+      getRequestBody(data => {
+        try {
+          const vName = String(data.vendor_name || "").trim();
+          if (!vName) throw new Error("Nama supplier/vendor wajib diisi.");
+          let vId = String(data.vendor_id || "").trim().toUpperCase();
+          if (!vId) {
+            const slug = vName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'SUP';
+            vId = `VND-${slug}-${Math.floor(100 + Math.random() * 900)}`;
+          }
+          const payload = Object.assign({}, data, { vendor_id: vId, vendor_name: vName });
+          const result = VendorService.createVendor(payload, token);
+          res.writeHead(200);
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+      });
+      return;
+    }
+
     // 46. POST /api/vendors/settlement (Eksekusi Pembayaran Kewajiban Konsinyasi Vendor, Owner Only)
     if (pathname === '/api/vendors/settlement' && req.method === 'POST') {
       const token = extractToken();

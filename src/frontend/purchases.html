@@ -347,12 +347,17 @@
 
       <div class="form-row">
         <div>
-          <label class="form-label">Supplier / Vendor Terdaftar *</label>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+            <label class="form-label" style="margin: 0;">Supplier / Vendor Terdaftar *</label>
+            <button type="button" onclick="openQuickAddVendorModal()" style="background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; border-radius: 5px; padding: 2px 8px; font-size: 0.72rem; font-weight: 700; cursor: pointer;">
+              <i class="fa-solid fa-plus"></i> Tambah Supplier
+            </button>
+          </div>
           <select id="newInvoiceVendor" class="form-input">
             <option value="">— Pilih Supplier Terdaftar —</option>
           </select>
           <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 3px;">
-            Supplier belum ada? Tambahkan terlebih dahulu di tab <a href="finance.html#vendor" style="color: var(--primary); text-decoration: underline;">Rekonsiliasi Vendor (Laporan Keuangan)</a>.
+            Supplier baru belum ada di daftar? Klik tombol <strong>+ Tambah Supplier</strong> di atas.
           </span>
         </div>
         <div>
@@ -668,6 +673,46 @@
       <div style="display: flex; justify-content: flex-end; margin-top: 1rem;">
         <button onclick="closeHistoryModal()" style="background: var(--primary); color: white; border: none; border-radius: 6px; padding: 0.5rem 1.25rem; font-weight: 700; cursor: pointer;">
           Tutup
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Tambah Supplier / Vendor Baru -->
+  <div id="quickAddVendorModal" class="modal-backdrop" style="display: none; z-index: 10050;">
+    <div style="background: white; border-radius: 12px; width: 92%; max-width: 460px; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.25);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+        <h3 style="margin: 0; font-size: 1.05rem; color: var(--primary);">
+          <i class="fa-solid fa-truck-field"></i> Tambah Supplier / Vendor Baru
+        </h3>
+        <button type="button" onclick="closeQuickAddVendorModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: var(--text-muted);">&times;</button>
+      </div>
+      <div style="margin-bottom: 0.85rem;">
+        <label class="form-label">Nama Supplier / Vendor *</label>
+        <input type="text" id="newVendorName" class="form-input" placeholder="Contoh: Grosir Crocs Jakarta / Supplier A">
+      </div>
+      <div class="form-row" style="margin-bottom: 0.85rem;">
+        <div>
+          <label class="form-label">Nama Kontak (PIC)</label>
+          <input type="text" id="newVendorPic" class="form-input" placeholder="Contoh: Pak Budi">
+        </div>
+        <div>
+          <label class="form-label">No. WhatsApp / HP</label>
+          <input type="text" id="newVendorPhone" class="form-input" placeholder="Contoh: 08123456789">
+        </div>
+      </div>
+      <div style="margin-bottom: 1.1rem;">
+        <label class="form-label">Jenis Kerjasama</label>
+        <select id="newVendorType" class="form-input">
+          <option value="BUY_STOCK_FROM_VENDOR">Beli Putus (Supplier Stok)</option>
+          <option value="SELLER_FOR_VENDOR">Titip Jual (Konsinyasi)</option>
+          <option value="BOTH">Keduanya (Supplier & Konsinyasi)</option>
+        </select>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
+        <button type="button" onclick="closeQuickAddVendorModal()" style="background: #F1F5F9; border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 1rem; font-weight: 600; cursor: pointer; color: #475569;">Batal</button>
+        <button type="button" id="submitNewVendorBtn" onclick="submitQuickAddVendor()" style="background: var(--primary); color: white; border: none; border-radius: 6px; padding: 0.5rem 1.25rem; font-weight: 700; cursor: pointer;">
+          <i class="fa-solid fa-save"></i> Simpan Supplier
         </button>
       </div>
     </div>
