@@ -343,7 +343,7 @@ window.confirmDeleteProduct = async function(productId, productName) {
     }
     if (result.success) {
       alert(`Produk "${productName}" berhasil dihapus.`);
-      await loadProductsList();
+      await loadProducts();
     } else {
       alert("Gagal menghapus produk: " + (result.error || "Terjadi kesalahan."));
     }
@@ -516,28 +516,62 @@ async function uploadModalImagesToServer() {
       }
 
       let uploadedUrl = null;
-      try {
-        const formData = new FormData();
-        if (img.file) {
-          formData.append("image", img.file);
-        } else if (typeof img.data === 'string' && img.data.startsWith('data:')) {
-          const b64 = img.data.split(',')[1];
-          formData.append("image", b64);
-        }
 
-        const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, {
-          method: "POST",
-          body: formData
-        });
-        const resData = await res.json();
-        if (resData && resData.success && resData.data && resData.data.url) {
-          uploadedUrl = resData.data.url;
-          console.log("Berhasil upload ke ImgBB:", uploadedUrl);
-        } else {
-          console.warn("ImgBB upload warning response:", resData);
+      // Helper: fetch with timeout so ISP blocks never hang UI
+      const fetchWithTimeout = async (url, options, timeoutMs) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
         }
-      } catch (err) {
-        console.warn("Gagal upload langsung ke ImgBB:", err.message);
+      };
+
+      // 1. Primary: Upload via Vercel server-side ImgBB proxy (bypasses Indonesian ISP block)
+      if (typeof img.data === 'string' && img.data.startsWith('data:')) {
+        try {
+          const proxyRes = await fetchWithTimeout('/api/imgbb-upload', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${PROD_STATE.token}`
+            },
+            body: JSON.stringify({ image: img.data, name: img.name || 'crocs_product' })
+          }, 12000);
+          const proxyData = await proxyRes.json();
+          if (proxyData && proxyData.success && proxyData.url) {
+            uploadedUrl = proxyData.url;
+            console.log("Berhasil upload ke ImgBB via server proxy:", uploadedUrl);
+          }
+        } catch (err) {
+          console.warn("Proxy upload ImgBB gagal, coba direct:", err.message);
+        }
+      }
+
+      // 2. Fallback: Direct browser upload to ImgBB with 5s timeout
+      if (!uploadedUrl) {
+        try {
+          const formData = new FormData();
+          if (img.file) {
+            formData.append("image", img.file);
+          } else if (typeof img.data === 'string' && img.data.startsWith('data:')) {
+            const b64 = img.data.split(',')[1];
+            formData.append("image", b64);
+          }
+
+          const res = await fetchWithTimeout(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, {
+            method: "POST",
+            body: formData
+          }, 5000);
+          const resData = await res.json();
+          if (resData && resData.success && resData.data && resData.data.url) {
+            uploadedUrl = resData.data.url;
+            console.log("Berhasil upload langsung ke ImgBB:", uploadedUrl);
+          }
+        } catch (err) {
+          console.warn("Gagal upload langsung ke ImgBB:", err.message);
+        }
       }
 
       if (uploadedUrl) {
@@ -905,6 +939,8 @@ window.handleProductFormSubmit = async function(event) {
   } catch (err) {
     alert("Gagal menyimpan produk: " + err.message);
   } finally {
+    const statusEl = document.getElementById("imageUploadStatus");
+    if (statusEl) statusEl.style.display = "none";
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = `<i class="fa-solid fa-save"></i> Simpan Produk`;

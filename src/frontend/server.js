@@ -632,6 +632,82 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 7c-pre. POST /api/imgbb-upload (Server-side ImgBB Upload Proxy to bypass Indonesian ISP blocking)
+    if (pathname === '/api/imgbb-upload' && req.method === 'POST') {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) {
+        res.writeHead(401);
+        res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." }));
+        return;
+      }
+      getRequestBody(data => {
+        try {
+          const rawImage = data.image || data.data || "";
+          if (!rawImage) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ success: false, error: "Data gambar kosong." }));
+            return;
+          }
+          const b64 = rawImage.includes(',') ? rawImage.split(',')[1] : rawImage;
+          const imgbbKey = process.env.IMGBB_API_KEY || "523d5e151a6dadfae29378f2124f3a68";
+          const formBody = new URLSearchParams({ image: b64 });
+          if (data.name) formBody.append('name', String(data.name).slice(0, 60));
+          const postStr = formBody.toString();
+
+          const timer = setTimeout(() => {
+            if (!res.writableEnded) {
+              res.writeHead(504);
+              res.end(JSON.stringify({ success: false, error: "ImgBB upload timeout" }));
+            }
+          }, 12000);
+
+          const upReq = https.request(`https://api.imgbb.com/1/upload?key=${imgbbKey}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Content-Length': Buffer.byteLength(postStr)
+            }
+          }, upRes => {
+            let body = '';
+            upRes.on('data', chunk => body += chunk);
+            upRes.on('end', () => {
+              clearTimeout(timer);
+              if (res.writableEnded) return;
+              try {
+                const parsed = JSON.parse(body);
+                if (parsed && parsed.success && parsed.data && parsed.data.url) {
+                  res.writeHead(200);
+                  res.end(JSON.stringify({ success: true, url: parsed.data.url }));
+                } else {
+                  res.writeHead(400);
+                  res.end(JSON.stringify({ success: false, error: (parsed && parsed.error && parsed.error.message) || "Gagal upload ke ImgBB" }));
+                }
+              } catch (e) {
+                res.writeHead(502);
+                res.end(JSON.stringify({ success: false, error: "Invalid ImgBB response" }));
+              }
+            });
+          });
+          upReq.on('error', err => {
+            clearTimeout(timer);
+            if (!res.writableEnded) {
+              res.writeHead(502);
+              res.end(JSON.stringify({ success: false, error: err.message }));
+            }
+          });
+          upReq.write(postStr);
+          upReq.end();
+        } catch (err) {
+          if (!res.writableEnded) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ success: false, error: err.message }));
+          }
+        }
+      });
+      return;
+    }
+
     // 7c. GET /api/image-proxy (Bypass ISP censorship / DNS blocking in Indonesia)
     if (pathname === '/api/image-proxy' && req.method === 'GET') {
       const targetUrl = parsedUrl.query.url;
