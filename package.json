@@ -5,9 +5,18 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/test_phase_3d_supplier_purchase.js; node tests/test_phase_3e1_router.js"
+    "test": "node scripts/run-tests.js",
+    "test:audit": "node tests/test_audit_regression.js",
+    "sync": "node scripts/sync-frontend.js",
+    "sheet:fetch": "node scripts/sheet-import/fetch.js",
+    "sheet:audit": "node scripts/sheet-import/analyze.js",
+    "sheet:import": "node scripts/sheet-import/normalize.js && node scripts/sheet-import/import.js"
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "pg": "^8.23.1"
   }
 }

@@ -109,6 +109,7 @@ const WebAppRouter = (function() {
         return (l.status === "ACTIVE" || !l.status) && Number(l.remaining_qty) > 0;
       });
       const allVendors = DatabaseHelper.getAllRows("VENDORS");
+      const ownedSources = InventoryService.listOwnedBatchSources();
 
       const prodMap = {};
       allProds.forEach(function(p) { prodMap[p.product_id] = p; });
@@ -160,7 +161,8 @@ const WebAppRouter = (function() {
           owned_available_stock: ownedAvail,
           consignment_available_stock: consAvail,
           total_available_stock: ownedAvail + consAvail,
-          consignment_lots: varLots
+          consignment_lots: varLots,
+          owned_batches: ownedSources[v.variant_id] || []
         };
       });
 
@@ -443,15 +445,16 @@ const WebAppRouter = (function() {
         case "sales/create":
         case "createSale":
           body.created_by = user.username;
+          body.caller_token = token;
           if (Array.isArray(body.items)) {
             body.items = body.items.map(function(it) {
               return {
                 variant_id: it.variant_id,
                 item_ownership: it.item_ownership || it.stock_type || "OWNED",
                 vendor_id: it.vendor_id || it.vendorId,
-                quantity: parseInt(it.quantity || it.qty || 1, 10),
-                actual_price: it.actual_price !== undefined ? parseFloat(it.actual_price) : (it.unit_price !== undefined ? parseFloat(it.unit_price) : parseFloat(it.price || 0)),
-                discount: parseFloat(it.discount || 0)
+                quantity: Number(it.quantity !== undefined ? it.quantity : (it.qty !== undefined ? it.qty : 1)),
+                actual_price: it.actual_price !== undefined ? Number(it.actual_price) : (it.unit_price !== undefined ? Number(it.unit_price) : Number(it.price || 0)),
+                allow_below_min_price: it.allow_below_min_price === true
               };
             });
           }
@@ -523,6 +526,19 @@ const WebAppRouter = (function() {
           const poListRes = POService.getPOList(poListFilters, token);
           return formatResponse(sanitizeFinancialData(poListRes, isOwner), 200);
 
+        case "po/prospects":
+        case "listProspects":
+          return formatResponse(POService.listProspects(), 200);
+
+        case "po/prospect-add":
+        case "addProspect":
+          return formatResponse(POService.addProspect(Object.assign({}, body, { created_by: user.username })), 200);
+
+        case "po/prospect-stage":
+        case "updateProspectStage":
+          const prsRes = POService.updateProspectStage(body.prospect_id, body.stage, body.notes, user.username, body.converted_po_id);
+          return formatResponse(prsRes, 200);
+
         case "po/detail":
         case "getPOById":
           const poId = params.id || params.po_id || body.id || body.po_id;
@@ -550,7 +566,7 @@ const WebAppRouter = (function() {
 
         case "po/fulfill":
         case "fulfillPO":
-          const poFulfillRes = POService.fulfillPO(body.po_id, body.stock_category, user.username);
+          const poFulfillRes = POService.fulfillPO(body.po_id, body.stock_category, user.username, body.fulfillment_date, body.source_batch_id);
           return formatResponse(poFulfillRes, poFulfillRes.success ? 200 : 400);
 
         case "po/cancel":
@@ -575,7 +591,8 @@ const WebAppRouter = (function() {
               return {
                 variant_id: it.variant_id,
                 quantity: parseInt(it.quantity || it.qty || 1, 10),
-                base_unit_cost: it.base_unit_cost !== undefined ? parseFloat(it.base_unit_cost) : (it.unit_cost !== undefined ? parseFloat(it.unit_cost) : parseFloat(it.cost || 0))
+                base_unit_cost: it.base_unit_cost !== undefined ? Number(it.base_unit_cost) : (it.unit_cost !== undefined ? Number(it.unit_cost) : Number(it.cost || 0)),
+                vendor_incentive: Number(it.vendor_incentive || 0)
               };
             });
           }
@@ -589,7 +606,7 @@ const WebAppRouter = (function() {
             body.received_items = body.items;
           }
           if (!body.idempotency_key) {
-            body.idempotency_key = "IDEMP-REC-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
+            body.idempotency_key = "IDEMP-REC-" + Date.now() + "-" + DatabaseHelper.randomSuffix(8);
           }
           const purRecRes = InventoryService.receivePurchaseShipment(body);
           return formatResponse(purRecRes, purRecRes.success ? 200 : 400);
@@ -655,6 +672,8 @@ const WebAppRouter = (function() {
         // ---------------------------------------------------------
         case "reports/income-statement":
         case "getIncomeStatement":
+        case "reports/overview":
+        case "getFinancialOverview":
         case "reports/cash-flow":
         case "getCashFlow":
         case "reports/vendor-reconciliation":
@@ -673,6 +692,20 @@ const WebAppRouter = (function() {
         case "getFundBalances":
         case "closing/fund-withdrawal":
         case "recordFundWithdrawal":
+        case "closing/owner-repayment":
+        case "recordOwnerRepayment":
+        case "closing/emergency-usage":
+        case "useEmergencyFund":
+        case "stock/adjust":
+        case "adjustStock":
+        case "closing/emergency-income":
+        case "recordEmergencyFundIncome":
+        case "closing/owner-ledger":
+        case "getOwnerLedger":
+        case "closing/talangan-reimburse":
+        case "reimburseOwnerTalangan":
+        case "closing/owner-loan":
+        case "recordOwnerLoan":
         case "auth/create-admin":
         case "createAdminAccount":
         case "expenses/void":
@@ -699,6 +732,38 @@ const WebAppRouter = (function() {
             const repYear = parseInt(params.year || body.year || now.getFullYear(), 10);
             const incRes = FinancialService.calculateMonthlyIncomeStatement(repMonth, repYear);
             return formatResponse({ success: true, report: incRes }, 200);
+          }
+
+          if (action === "closing/owner-ledger" || action === "getOwnerLedger") {
+            return formatResponse(ClosingService.getOwnerLedger(), 200);
+          }
+          if (action === "closing/owner-loan" || action === "recordOwnerLoan") {
+            return formatResponse(ClosingService.recordOwnerLoan(body.fund_type, body.amount, token, body.notes), 200);
+          }
+          if (action === "closing/talangan-reimburse" || action === "reimburseOwnerTalangan") {
+            return formatResponse(ClosingService.reimburseOwnerTalangan(body.fund_type, body.amount, token, body.notes, body.date), 200);
+          }
+
+          if (action === "closing/emergency-income" || action === "recordEmergencyFundIncome") {
+            return formatResponse(ClosingService.recordEmergencyFundIncome(body.amount, token, body.notes, body.date), 200);
+          }
+
+          if (action === "stock/adjust" || action === "adjustStock") {
+            return formatResponse(InventoryService.adjustStock(body.variant_id, body.stock_category, body.quantity, body.reason, user.username, { unitCost: body.unit_cost, vendorId: body.vendor_id }), 200);
+          }
+
+          if (action === "closing/emergency-usage" || action === "useEmergencyFund") {
+            return formatResponse(ClosingService.useEmergencyFund(body.amount, token, body.notes, body.date), 200);
+          }
+
+          if (action === "closing/owner-repayment" || action === "recordOwnerRepayment") {
+            return formatResponse(ClosingService.recordOwnerRepayment(body.fund_type, body.amount, token, body.notes, body.date), 200);
+          }
+
+          if (action === "reports/overview" || action === "getFinancialOverview") {
+            const now = new Date();
+            const ovRes = ClosingService.getFinancialOverview(parseInt(params.month || body.month || (now.getMonth() + 1), 10), parseInt(params.year || body.year || now.getFullYear(), 10));
+            return formatResponse(ovRes, 200);
           }
 
           if (action === "reports/cash-flow" || action === "getCashFlow") {

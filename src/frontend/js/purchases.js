@@ -287,7 +287,9 @@ function updateMetrics(purchases) {
     const rem = p.remaining_bill !== undefined ? parseFloat(p.remaining_bill) : Math.max(0, (parseFloat(p.total_purchase) || 0) - (parseFloat(p.total_paid) || 0));
     totalRemainingBill += rem;
 
-    if (p.receiving_status === 'FULLY_RECEIVED') {
+    if (p.bill_type === 'SALE_INCENTIVE') {
+      // tagihan insentif bukan barang: tidak dihitung sebagai faktur dikirim / diterima
+    } else if (p.receiving_status === 'FULLY_RECEIVED') {
       fullyReceivedCount++;
     } else {
       inTransitCount++;
@@ -303,7 +305,7 @@ function updateMetrics(purchases) {
 function renderPurchasesTable(purchases) {
   const tbody = document.getElementById('purchasesTableBody');
   if (!purchases.length) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color: var(--text-muted); padding: 2rem;">Tidak ada faktur pembelian ditemukan.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 2rem;">Tidak ada faktur pembelian ditemukan.</td></tr>';
     return;
   }
 
@@ -313,20 +315,26 @@ function renderPurchasesTable(purchases) {
     const remainingBill = p.remaining_bill !== undefined ? parseFloat(p.remaining_bill) : Math.max(0, totalPurchase - totalPaid);
     const isPaid = p.payment_status === 'PAID' || remainingBill <= 0;
     const isFullyReceived = p.receiving_status === 'FULLY_RECEIVED';
+    const isIncentiveBill = p.bill_type === 'SALE_INCENTIVE';
     const supplierEscaped = (p.supplier_name || '').replace(/'/g, "\\'");
 
     return `
-      <tr>
-        <td><strong style="font-family: monospace; font-size: 0.75rem;">${p.purchase_id}</strong></td>
+      <tr${isIncentiveBill ? ' style="background:#F8FAFF;"' : ''}>
+        <td><a href="javascript:void(0)" onclick="openDetailModal('${p.purchase_id}')" title="Lihat detail" style="font-family: monospace; font-size: 0.75rem; font-weight: 700; color: var(--primary); text-decoration: underline dotted;">${p.purchase_id}</a>
+          ${isIncentiveBill ? '<br><span style="display:inline-block; margin-top:3px; background:#EEF2FF; color:#3730A3; border:1px solid #C7D2FE; border-radius:4px; padding:1px 6px; font-size:0.66rem; font-weight:700; white-space:nowrap;" title="Insentif per pasang barang vendor ini yang terjual bulan itu"><i class="fa-solid fa-hand-holding-dollar"></i> Insentif</span>' : ''}</td>
         <td>${formatDate(p.purchase_date)}</td>
         <td><strong>${p.supplier_name || '—'}</strong><br><span style="font-size: 0.72rem; color: var(--text-muted);">${p.vendor_id || ''}</span></td>
         <td><strong>${formatRp(totalPurchase)}</strong></td>
         <td><span style="color: #059669; font-weight: 700;">${formatRp(totalPaid)}</span></td>
         <td><strong style="color: ${remainingBill > 0 ? '#DC2626' : '#059669'};">${formatRp(remainingBill)}</strong></td>
-        <td>${receivingStatusPill(p.receiving_status)}</td>
-        <td>${paymentStatusPill(p.payment_status)}</td>
         <td>
-          <div style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
+          <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+            ${paymentStatusPill(p.payment_status)}
+            ${isIncentiveBill ? '<span style="font-size:0.7rem; color:var(--text-muted);">Bukan barang</span>' : receivingStatusPill(p.receiving_status)}
+          </div>
+        </td>
+        <td>
+          <div class="pur-actions" style="display: flex; flex-direction: column; gap: 4px; align-items: stretch; min-width: 78px;">
             ${!isPaid ? `
               <button onclick="openPaymentModal('${p.purchase_id}', '${supplierEscaped}', ${totalPurchase}, ${totalPaid})" style="background: #059669; color: white; border: none; border-radius: 4px; padding: 3px 8px; font-size: 0.72rem; font-weight: 700; cursor: pointer;">
                 <i class="fa-solid fa-money-bill-wave"></i> Bayar
@@ -343,8 +351,8 @@ function renderPurchasesTable(purchases) {
               <i class="fa-solid fa-eye"></i> Detail
             </button>
 
-            <button onclick="openHistoryModal('${p.purchase_id}')" style="background: #F8FAFC; color: #64748B; border: 1px solid #E2E8F0; border-radius: 4px; padding: 3px 6px; font-size: 0.72rem; cursor: pointer;" title="Riwayat Pembayaran">
-              <i class="fa-solid fa-clock-rotate-left"></i>
+            <button onclick="openHistoryModal('${p.purchase_id}')" style="background: #F8FAFC; color: #64748B; border: 1px solid #E2E8F0; border-radius: 4px; padding: 3px 6px; font-size: 0.7rem; cursor: pointer;" title="Riwayat Pembayaran">
+              <i class="fa-solid fa-clock-rotate-left"></i> Riwayat
             </button>
           </div>
         </td>
@@ -358,7 +366,7 @@ function renderPurchasesTable(purchases) {
 // ============================================================
 function openCreateInvoiceModal() {
   hideAlert('createModalAlertBox');
-  const today = new Date().toISOString().split('T')[0];
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0]; // tanggal lokal (WIB)
   document.getElementById('newInvoiceDate').value = today;
   document.getElementById('newInvoiceVendor').value = '';
   document.getElementById('newInvoiceShipping').value = 0;
@@ -374,6 +382,32 @@ function openCreateInvoiceModal() {
 
 function closeCreateInvoiceModal() {
   document.getElementById('createInvoiceModal').style.display = 'none';
+}
+
+// Insentif vendor TIDAK diisi di faktur: dihitung otomatis per pasang yang TERJUAL (Pengaturan → Vendor & Kesepakatan),
+// lalu ditagih per bulan sebagai "Tagihan insentif" di daftar ini.
+function describeIncentiveSchedule(raw) {
+  let s = raw;
+  if (typeof raw === 'string') { try { s = raw ? JSON.parse(raw) : []; } catch (e) { s = []; } }
+  if (!Array.isArray(s) || !s.length) return '';
+  s = s.slice().sort((a, b) => String(a.from || '') < String(b.from || '') ? -1 : 1);
+  const d = iso => { const [y, m, dd] = iso.split('-'); return Number(dd) + ' ' + ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'][Number(m) - 1] + ' ' + y; };
+  const prev = iso => { const x = new Date(iso + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+  return s.map((r, i) => {
+    const next = s[i + 1];
+    const range = next && next.from ? (r.from ? d(r.from) + ' – ' : 's.d. ') + d(prev(next.from)) : (r.from ? 'mulai ' + d(r.from) : 'sejak awal');
+    return formatRp(r.amount) + '/pasang (terjual ' + range + ')';
+  }).join(', ');
+}
+function applyVendorIncentiveDefault() {
+  const sel = document.getElementById('newInvoiceVendor');
+  const v = sel && vendorsList.find(x => x.vendor_id === sel.value);
+  const hint = document.getElementById('invoiceVendorIncentiveHint');
+  if (!hint) return;
+  const desc = v ? describeIncentiveSchedule(v.sale_incentive_schedule) : '';
+  hint.style.display = desc ? 'block' : 'none';
+  hint.innerHTML = desc ? '<i class="fa-solid fa-circle-info"></i> Vendor ini dapat <b>insentif per pasang yang terjual</b>: ' + desc +
+    '. Tidak perlu diisi di faktur — tagihannya muncul otomatis di daftar ini setiap ada barangnya yang laku.' : '';
 }
 
 function addInvoiceItemRow() {
@@ -397,30 +431,27 @@ function addInvoiceItemRow() {
     </div>
     <div class="form-row">
       <div>
-        <label class="form-label">Pilih Produk Master *</label>
+        <label class="form-label">Produk *</label>
         <select id="invItemProduct-${idx}" class="form-input" onchange="onProductSelectChange(${idx})">
           ${productOptions}
         </select>
       </div>
       <div>
-        <label class="form-label">Pilih Varian (Warna &amp; Ukuran) *</label>
+        <label class="form-label">Warna &amp; ukuran *</label>
         <select id="invItemVariant-${idx}" class="form-input" onchange="onVariantSelectChange(${idx})" disabled>
           <option value="">— Pilih produk terlebih dahulu —</option>
         </select>
       </div>
     </div>
-    <div class="form-row-3" style="margin-top: 0.5rem;">
+    <div class="form-row" style="margin-top: 0.5rem;">
       <div>
-        <label class="form-label">Qty Dipesan *</label>
+        <label class="form-label">Jumlah (pasang/pcs) *</label>
         <input type="number" id="invItemQty-${idx}" class="form-input" value="1" min="1" oninput="updateInvoiceTotals()">
       </div>
       <div>
-        <label class="form-label">Harga Pokok Unit (Rp) *</label>
-        <input type="number" id="invItemCost-${idx}" class="form-input" value="0" min="0" oninput="updateInvoiceTotals()">
-      </div>
-      <div>
-        <label class="form-label">Insentif Vendor Unit (Rp)</label>
-        <input type="number" id="invItemIncentive-${idx}" class="form-input" value="0" min="0" oninput="updateInvoiceTotals()">
+        <label class="form-label">Harga beli per pasang (Rp) *</label>
+        <input type="number" id="invItemCost-${idx}" class="form-input" value="" placeholder="mis. 210000" min="0" oninput="updateInvoiceTotals()">
+        <span class="form-hint">Modal yang dibayar ke vendor</span>
       </div>
     </div>
     <div style="text-align: right; margin-top: 0.4rem;">
@@ -488,7 +519,7 @@ function onVariantSelectChange(rowIdx) {
 
   if (selectedOpt && selectedOpt.dataset.hpp) {
     const hpp = parseFloat(selectedOpt.dataset.hpp) || 0;
-    if (hpp > 0 && parseFloat(costInput.value) === 0) {
+    if (hpp > 0 && !(parseFloat(costInput.value) > 0)) {
       costInput.value = hpp;
     }
   }
@@ -504,12 +535,15 @@ function updateInvoiceTotals() {
     const id = r.id.replace('invItemRow-', '');
     const qtyInput = document.getElementById('invItemQty-' + id);
     const costInput = document.getElementById('invItemCost-' + id);
+    const incInput = document.getElementById('invItemIncentive-' + id);
     const subLabel = document.getElementById('invItemSubtotal-' + id);
 
     if (qtyInput && costInput) {
       const q = parseInt(qtyInput.value, 10) || 0;
       const c = parseFloat(costInput.value) || 0;
-      const s = q * c;
+      const inc = incInput ? (parseFloat(incInput.value) || 0) : 0;
+      // Total faktur = qty x harga beli (insentif per pasang terjual ditagih terpisah)
+      const s = q * (c + inc);
       subtotal += s;
       if (subLabel) subLabel.textContent = 'Subtotal: ' + formatRp(s);
     }
@@ -558,7 +592,7 @@ async function submitCreateInvoice() {
     const variantId = varSelect ? varSelect.value : '';
     const qty = parseInt(document.getElementById('invItemQty-' + id)?.value, 10) || 0;
     const baseCost = parseFloat(document.getElementById('invItemCost-' + id)?.value) || 0;
-    const incentive = parseFloat(document.getElementById('invItemIncentive-' + id)?.value) || 0;
+    const incentive = 0; // insentif dihitung saat barang terjual, bukan di faktur
 
     if (!variantId) {
       showAlert('createModalAlertBox', 'error', `Item #${i + 1}: Silakan pilih produk dan varian yang valid.`);
@@ -640,7 +674,7 @@ async function openReceiveModal(purchaseId) {
     if (data.success) {
       activeReceiveData = data;
       document.getElementById('rcvContextSupplier').textContent = data.supplier_name || '—';
-      document.getElementById('rcvContextStatus').outerHTML = receivingStatusPill(data.receiving_status);
+      document.getElementById('rcvContextStatus').innerHTML = receivingStatusPill(data.receiving_status);
 
       const items = data.items || [];
       if (!items.length) {
@@ -777,7 +811,7 @@ function openPaymentModal(purchaseId, supplierName, totalPurchase, totalPaid) {
   document.getElementById('modalTotalPaid').textContent = formatRp(totalPaid);
   document.getElementById('modalRemainingBill').textContent = formatRp(remainingBill);
   document.getElementById('modalPaymentAmount').value = remainingBill;
-  document.getElementById('modalPaymentDate').value = new Date().toISOString().split('T')[0];
+  document.getElementById('modalPaymentDate').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
   document.getElementById('modalPaymentNotes').value = '';
 
   hideAlert('modalAlertBox');
@@ -882,13 +916,41 @@ async function openDetailModal(purchaseId) {
       document.getElementById('detTotalPaid').textContent = formatRp(data.total_paid);
       document.getElementById('detRemainingBill').textContent = formatRp(data.remaining_bill);
 
-      document.getElementById('detReceivingStatus').outerHTML = receivingStatusPill(data.receiving_status);
-      document.getElementById('detPaymentStatus').outerHTML = paymentStatusPill(data.payment_status);
+      // innerHTML (bukan outerHTML) supaya id elemen tetap ada untuk pembukaan Detail berikutnya
+      document.getElementById('detReceivingStatus').innerHTML = data.bill_type === 'SALE_INCENTIVE'
+        ? '<span style="font-size:0.78rem; color:var(--text-muted);">Bukan barang</span>'
+        : receivingStatusPill(data.receiving_status);
+      document.getElementById('detPaymentStatus').innerHTML = paymentStatusPill(data.payment_status);
 
       // Render Items
       const items = data.items || [];
       const itemTbody = document.getElementById('detItemsTableBody');
-      if (!items.length) {
+      const isIncentiveBill = data.bill_type === 'SALE_INCENTIVE';
+      document.getElementById('detItemsTitle').innerHTML = isIncentiveBill
+        ? '<i class="fa-solid fa-hand-holding-dollar"></i> Barang dari vendor ini yang terjual (dasar tagihan insentif)'
+        : '<i class="fa-solid fa-boxes-stacked"></i> Item Produk yang Dipesan';
+      document.getElementById('detItemsHead').innerHTML = isIncentiveBill
+        ? '<tr><th>Tanggal terjual</th><th>Produk &amp; Varian</th><th>Dari</th><th style="text-align:center;">Pasang</th><th>Insentif / pasang</th><th>Insentif</th><th>Faktur asal barang</th></tr>'
+        : '<tr><th>Produk &amp; Varian</th><th style="text-align: center;">Dipesan</th><th style="text-align: center;">Diterima</th><th style="text-align: center;">Sisa</th><th>Harga Pokok</th><th>Insentif Vendor</th><th>Status</th></tr>';
+      document.getElementById('detIncentiveNote').style.display = isIncentiveBill ? 'block' : 'none';
+      document.getElementById('detIncentiveNote').textContent = isIncentiveBill ? (data.user_notes || '') : '';
+      const srcLabel = { SALE: 'Kasir', PO: 'Serah PO', RETUR: 'Retur' };
+      if (isIncentiveBill) {
+        const inc = data.incentive_items || [];
+        itemTbody.innerHTML = !inc.length
+          ? '<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 1rem;">Belum ada barang terjual.</td></tr>'
+          : inc.map(it => `
+          <tr${it.amount < 0 ? ' style="color:#B91C1C;"' : ''}>
+            <td>${formatDate(it.incentive_date)}</td>
+            <td><strong>${it.product_name || it.variant_id}</strong><br><span style="font-size: 0.72rem; color: var(--text-muted);">${it.color || ''} ${it.size ? '• Size ' + it.size : ''}</span></td>
+            <td><span style="font-size:0.72rem;">${srcLabel[it.source_type] || it.source_type}</span><br><span style="font-family:monospace; font-size:0.68rem; color:var(--text-muted);">${it.source_id}</span></td>
+            <td style="text-align:center; font-weight:700;">${it.quantity}</td>
+            <td>${formatRp(it.rate_unit)}</td>
+            <td><strong>${formatRp(it.amount)}</strong></td>
+            <td style="font-family:monospace; font-size:0.72rem;">${it.purchase_id}</td>
+          </tr>`).join('') + `
+          <tr style="background:#F8FAFC; font-weight:800;"><td colspan="3">Total</td><td style="text-align:center;">${inc.reduce((a, r) => a + r.quantity, 0)}</td><td></td><td>${formatRp(inc.reduce((a, r) => a + r.amount, 0))}</td><td></td></tr>`;
+      } else if (!items.length) {
         itemTbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 1rem;">Tidak ada rincian item.</td></tr>';
       } else {
         itemTbody.innerHTML = items.map(it => `

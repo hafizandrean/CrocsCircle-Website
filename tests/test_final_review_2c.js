@@ -147,6 +147,7 @@ const poCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'POS
 
 // Initialize Database
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 const testResults = [];
 function runTest(name, fn) {
@@ -274,14 +275,15 @@ runTest("6. Retur Vendor: Setelah Vendor Dibayar Penuh (PAID -> Terbentuk Piutan
   if (!ret.success) throw new Error("Retur gagal");
 
   const detailAfter = DatabaseHelper.getRowByPk("DETAIL_PENJUALAN", "sales_detail_id", detail.sales_detail_id);
-  // Total kewajiban menjadi 0, tetapi karena sudah terlanjur dibayar Rp270.000, remaining payable menjadi -270.000!
+  // Aturan baru: kewajiban menjadi 0 (tidak pernah negatif) dan Rp270.000 yang terlanjur dibayar
+  // dicatat sebagai KLAIM_VENDOR (piutang ke vendor) yang dipotong pada settlement berikutnya.
   if (detailAfter.total_vendor_payable !== 0) throw new Error("Total payable harus menjadi 0");
-  if (detailAfter.vendor_remaining_payable !== -270000) {
-    throw new Error(`Remaining payable harus -270.000 (Piutang Vendor), tercatat ${detailAfter.vendor_remaining_payable}`);
+  if (detailAfter.vendor_remaining_payable !== 0) {
+    throw new Error(`Remaining payable harus 0, tercatat ${detailAfter.vendor_remaining_payable}`);
   }
-  if (detailAfter.settlement_status !== "OVERPAID_CLAIM") {
-    throw new Error(`Status harus OVERPAID_CLAIM, tercatat ${detailAfter.settlement_status}`);
-  }
+  const claims6 = DatabaseHelper.getAllRows("KLAIM_VENDOR", c => c.source_sales_detail_id === detail.sales_detail_id);
+  const claim6Total = claims6.reduce((t, c) => t + Number(c.claim_amount), 0);
+  if (claim6Total !== 270000) throw new Error(`Klaim vendor harus Rp270.000, tercatat ${claim6Total}`);
 });
 
 // Skenario 7: Retur Setelah Vendor Dibayar Sebagian (PARTIAL -> Terbentuk Piutang Sebesar Nilai Yang Terlanjur Dibayar)
@@ -305,13 +307,13 @@ runTest("7. Retur Vendor: Setelah Vendor Dibayar Sebagian (PARTIAL -> Terbentuk 
   if (!ret.success) throw new Error("Retur gagal");
 
   const detailAfter = DatabaseHelper.getRowByPk("DETAIL_PENJUALAN", "sales_detail_id", detail.sales_detail_id);
-  // Hutang sisa Rp120k dibatalkan, dan Rp150k yang sudah ditransfer menjadi piutang (-150.000)
-  if (detailAfter.vendor_remaining_payable !== -150000) {
-    throw new Error(`Remaining payable harus -150.000, tercatat ${detailAfter.vendor_remaining_payable}`);
+  // Hutang sisa Rp120k dibatalkan; Rp150k yang sudah ditransfer menjadi KLAIM_VENDOR (piutang)
+  if (detailAfter.vendor_remaining_payable !== 0) {
+    throw new Error(`Remaining payable harus 0, tercatat ${detailAfter.vendor_remaining_payable}`);
   }
-  if (detailAfter.settlement_status !== "OVERPAID_CLAIM") {
-    throw new Error("Status harus OVERPAID_CLAIM");
-  }
+  const claims7 = DatabaseHelper.getAllRows("KLAIM_VENDOR", c => c.source_sales_detail_id === detail.sales_detail_id);
+  const claim7Total = claims7.reduce((t, c) => t + Number(c.claim_amount), 0);
+  if (claim7Total !== 150000) throw new Error(`Klaim vendor harus Rp150.000, tercatat ${claim7Total}`);
 });
 
 // Skenario 8: Retur Sebagian dari Transaksi Multi-Item (Hanya Item Yang Diretur Yang Dipotong)

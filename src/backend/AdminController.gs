@@ -93,11 +93,25 @@ var AdminController = (function() {
       let totalAvailableStock = 0;
       let totalReservedStock = 0;
       const lowStockAlerts = [];
+      // Sepatu dihitung per pasang, aksesori (Gbits/Jibbitz, kategori CAT-ACC) per pcs: jangan dijumlah jadi satu angka.
+      const productById = {};
+      allProducts.forEach(p => { productById[p.product_id] = p; });
+      const variantById = {};
+      allVariants.forEach(v => { variantById[v.variant_id] = v; });
+      const stockSplit = { footwear_owned: 0, footwear_consignment: 0, footwear_reserved: 0, accessory_pcs: 0 };
 
       allStocks.forEach(stk => {
         const physical = (Number(stk.owned_physical_stock) || 0) + (Number(stk.consignment_physical_stock) || 0);
+        const vv = variantById[stk.variant_id] || {};
+        const isAccessory = (productById[vv.product_id] || {}).category_id === "CAT-ACC";
+        if (isAccessory) stockSplit.accessory_pcs += physical;
+        else {
+          stockSplit.footwear_owned += Number(stk.owned_physical_stock) || 0;
+          stockSplit.footwear_consignment += Number(stk.consignment_physical_stock) || 0;
+          stockSplit.footwear_reserved += (Number(stk.owned_reserved_stock) || 0) + (Number(stk.consignment_reserved_stock) || 0);
+        }
         const reserved = (Number(stk.owned_reserved_stock) || 0) + (Number(stk.consignment_reserved_stock) || 0);
-        const available = (Number(stk.total_available_stock) || (physical - reserved));
+        const available = Math.max(0, physical - reserved);
         const minStock = Number(stk.minimum_stock) || 2;
 
         totalPhysicalStock += physical;
@@ -178,7 +192,7 @@ var AdminController = (function() {
 
           // Hitung kewajiban vendor belum disetor (Restricted Cash)
           const allConsignmentDetails = DatabaseHelper.getAllRows("DETAIL_PENJUALAN", d => d.item_ownership === "CONSIGNMENT");
-          const totalVendorPayablesOutstanding = allConsignmentDetails.reduce((sum, d) => sum + (Number(d.vendor_remaining_payable) || 0), 0);
+          const totalVendorPayablesOutstanding = allConsignmentDetails.reduce((sum, d) => sum + Math.max(0, Number(d.vendor_remaining_payable) || 0), 0);
 
           // Cek status periode
           const periodId = incomeStatement.period.period_id;
@@ -189,11 +203,13 @@ var AdminController = (function() {
             month: month,
             year: year,
             period_status: periodRow ? periodRow.period_status : "OPEN",
-            total_omzet: incomeStatement.revenue_breakdown.total_omzet,
+            // Penyajian sama dengan Ringkasan Bulanan / Ringkasan Mudah: barang titipan yang dijual toko masuk omzet
+            // dengan harga penuh dan hak vendornya masuk HPP (laba kotor & bersih tidak berubah).
+            total_omzet: incomeStatement.revenue_breakdown.total_omzet + (Number(incomeStatement.revenue_breakdown.consignment_vendor_share) || 0),
             owned_sales_amount: incomeStatement.revenue_breakdown.net_owned_sales,
             po_recognized_omzet: incomeStatement.revenue_breakdown.po_recognized_omzet,
             vendor_incentive_amount: incomeStatement.revenue_breakdown.net_vendor_incentive,
-            total_hpp: incomeStatement.hpp_breakdown.total_hpp,
+            total_hpp: incomeStatement.hpp_breakdown.total_hpp + (Number(incomeStatement.revenue_breakdown.consignment_vendor_share) || 0),
             gross_profit: incomeStatement.gross_profit,
             operational_expenses: incomeStatement.expenses_breakdown.operational_expenses,
             net_profit: incomeStatement.net_profit,
@@ -220,6 +236,7 @@ var AdminController = (function() {
           total_available_stock: totalAvailableStock,
           total_physical_stock: totalPhysicalStock,
           total_reserved_stock: totalReservedStock,
+          stock_split: stockSplit,
           active_po_count: activePOs.length,
           low_stock_count: lowStockAlerts.length,
           low_stock_alerts: lowStockAlerts,
@@ -351,12 +368,21 @@ var AdminController = (function() {
       }
 
       if (stockData.ownership_type === "VENDOR_CONSIGNMENT") {
+        // Syarat kesepakatan per lot (opsional; kosong = ikut syarat master vendor)
+        const filled = k => stockData[k] !== undefined && stockData[k] !== null && String(stockData[k]).trim() !== "";
+        const hasTerms = ["vendor_share_unit", "incentive_unit", "fee_type", "min_selling_price"].some(filled);
         return ProductService.receiveConsignment(
           stockData.vendor_id,
           stockData.variant_id,
           stockData.quantity,
           stockData.notes,
-          session.user.username
+          session.user.username,
+          hasTerms ? {
+            vendor_share_unit: stockData.vendor_share_unit,
+            incentive_unit: stockData.incentive_unit,
+            fee_type: stockData.fee_type,
+            min_selling_price: stockData.min_selling_price
+          } : undefined
         );
       } else {
         // OWN_STOCK: Dukungan Pembelian Lengkap atau Sebagian
@@ -371,7 +397,7 @@ var AdminController = (function() {
             });
             const created = ProductService.createPurchaseOrder(poHeader, stockData.items, session.user.username);
             // Terima kuantitas tahap pertama
-            const partialRes = ProductService.receivePartialPurchase(created.purchase_id, stockData.items, stockData.notes, session.user.username);
+            const partialRes = ProductService.receivePartialPurchase(created.purchase_id, stockData.items, stockData.notes, session.user.username, stockData.idempotency_key);
             return {
               success: true,
               purchase_id: created.purchase_id,
@@ -383,7 +409,8 @@ var AdminController = (function() {
               stockData.purchase_id,
               stockData.items,
               stockData.notes,
-              session.user.username
+              session.user.username,
+              stockData.idempotency_key
             );
           }
         } else {

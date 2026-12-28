@@ -11,8 +11,9 @@
  *    - Fulfillment Status: NOT_DELIVERED, DELIVERED, CANCELLED.
  * 4. Aturan Pengakuan Omzet Baku:
  *    - DP dan pembayaran parsial BUKAN omzet bulanan.
- *    - Omzet hanya diakui saat status pembayaran LUNAS (PAID).
- *    - Tanggal pengakuan omzet menggunakan settlement_date (tanggal pelunasan penuh).
+ *    - Omzet diakui saat PO LUNAS (PAID) DAN SUDAH DISERAHKAN (DELIVERED).
+ *    - Tanggal pengakuan = tanggal terakhir di antara pelunasan dan penyerahan.
+ *    - HPP = HPP FIFO aktual saat penyerahan. Dana PO batal yang tidak direfund = pendapatan lain.
  * 5. Integrasi Stok: Booking/Reservasi stok saat barang ada, dan pemotongan saat penyerahan (DELIVERED).
  * 6. Pembatalan: Pelepasan reservasi otomatis dan pencatatan audit refund.
  */
@@ -31,7 +32,9 @@ const POService = (function() {
    *   - notes: string
    *   - created_by: string
    *   - initial_payment: Object (opsional: { amount, payment_method, notes })
-   *   - items: Array of { variant_id, quantity, selling_price, notes }
+   *   - items: Array of { variant_id, quantity, selling_price, estimated_hpp_unit, notes }
+   *     estimated_hpp_unit = perkiraan modal per unit (harga beli dari supplier). Dipakai sebagai HPP
+   *     sementara bila omzet PO diakui saat lunas sebelum barangnya datang.
    */
   function createPreOrder(poData) {
     if (!poData) throw new Error("Data PO wajib diisi.");
@@ -45,6 +48,7 @@ const POService = (function() {
         variant_id: poData.variant_id,
         quantity: poData.quantity || 1,
         selling_price: poData.agreed_price !== undefined ? poData.agreed_price : poData.selling_price,
+        estimated_hpp_unit: poData.estimated_hpp_unit,
         notes: poData.notes || ""
       }];
     }
@@ -72,25 +76,29 @@ const POService = (function() {
       const now = new Date();
       const orderDate = poData.order_date ? new Date(poData.order_date) : now;
       const createdBy = poData.created_by || "SYSTEM";
-      const poGroupId = "POG-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const poGroupId = DatabaseHelper.newId("POG", now);
 
+      assertOpen(orderDate);
       const createdItems = [];
       let totalOrderAmount = 0;
 
       // 1. Buat Baris untuk Setiap Item PO
       for (let i = 0; i < poData.items.length; i++) {
         const item = poData.items[i];
-        const qty = parseInt(item.quantity, 10);
-        const price = parseFloat(item.selling_price);
+        const qty = Number(item.quantity);
+        const price = Number(item.selling_price);
 
         if (!item.variant_id) throw new Error("Item PO ke-" + (i + 1) + " tidak memiliki variant_id.");
-        if (isNaN(qty) || qty <= 0) throw new Error("Kuantitas item PO ke-" + (i + 1) + " harus lebih dari 0.");
-        if (isNaN(price) || price < 0) throw new Error("Harga jual item PO ke-" + (i + 1) + " tidak valid.");
+        if (!Number.isInteger(qty) || qty <= 0) throw new Error("Kuantitas item PO ke-" + (i + 1) + " harus bilangan bulat lebih dari 0.");
+        if (!Number.isInteger(price) || price < 0) throw new Error("Harga jual item PO ke-" + (i + 1) + " harus rupiah bulat dan tidak negatif.");
+        const estUnitRaw = item.estimated_hpp_unit;
+        const estUnit = (estUnitRaw === "" || estUnitRaw === null || estUnitRaw === undefined) ? 0 : Number(estUnitRaw);
+        if (!Number.isInteger(estUnit) || estUnit < 0) throw new Error("Perkiraan modal item PO ke-" + (i + 1) + " harus rupiah bulat dan tidak negatif.");
 
         const subtotal = qty * price;
         totalOrderAmount += subtotal;
 
-        const poId = "PO-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 10000) + "-" + (i + 1);
+        const poId = DatabaseHelper.newId("PO", now) + "-" + (i + 1);
 
         const poRecord = {
           po_id: poId,
@@ -107,6 +115,7 @@ const POService = (function() {
           procurement_status: "NOT_ORDERED",
           fulfillment_status: "NOT_DELIVERED",
           settlement_date: "",
+          estimated_hpp: estUnit * qty,
           notes: (poData.notes ? poData.notes + " | " : "") + "Group: " + poGroupId + (item.notes ? " | " + item.notes : ""),
           created_by: createdBy
         };
@@ -115,9 +124,13 @@ const POService = (function() {
         createdItems.push(poRecord);
       }
 
-      // 2. Jika ada Pembayaran Awal (DP)
+      // 2. Jika ada Pembayaran Awal (DP) — tidak boleh melebihi total tagihan
       if (poData.initial_payment && Number(poData.initial_payment.amount) > 0) {
         const dpAmount = Number(poData.initial_payment.amount);
+        if (!Number.isInteger(dpAmount)) throw new Error("Nominal DP harus rupiah bulat.");
+        if (dpAmount > totalOrderAmount) {
+          throw new Error("DP (Rp" + dpAmount.toLocaleString("id-ID") + ") melebihi total tagihan PO (Rp" + totalOrderAmount.toLocaleString("id-ID") + ").");
+        }
         const paymentDate = poData.initial_payment.payment_date ? new Date(poData.initial_payment.payment_date) : now;
         
         // Alokasikan DP ke item-item PO secara berurutan
@@ -156,8 +169,44 @@ const POService = (function() {
     });
   }
 
+  function sumPayments(poId) {
+    let gross = 0;
+    let refunds = 0;
+    DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => String(p.po_id) === String(poId)).forEach(p => {
+      const amt = DatabaseHelper.num(p.amount);
+      if (amt > 0) gross += amt; else if (amt < 0) refunds += -amt;
+    });
+    return { gross: gross, refunds: refunds, net: gross - refunds };
+  }
+
+  /**
+   * Jumlah unit yang sedang di-booking oleh PO ini.
+   * Memakai kolom reserved_qty; untuk data lama (kolom kosong) dihitung dari riwayat MUTASI_STOK.
+   */
+  function getReservedQty(po) {
+    if (po.reserved_qty !== "" && po.reserved_qty !== undefined && po.reserved_qty !== null) {
+      return { qty: Math.max(0, parseInt(po.reserved_qty, 10) || 0), category: String(po.reserved_category || "OWNED").toUpperCase() };
+    }
+    let qty = 0;
+    let category = "OWNED";
+    DatabaseHelper.getAllRows("MUTASI_STOK", m => String(m.reference_id) === String(po.po_id) &&
+      (m.movement_type === "STOCK_RESERVATION" || m.movement_type === "RELEASE_RESERVATION")).forEach(m => {
+      qty += DatabaseHelper.num(m.quantity);
+      if (m.movement_type === "STOCK_RESERVATION") category = String(m.stock_category || "OWNED").toUpperCase();
+    });
+    return { qty: Math.max(0, qty), category: category };
+  }
+
+  function assertOpen(date) {
+    if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
+      ClosingService.assertPeriodOpenForTransaction(date);
+    }
+  }
+
   /**
    * Mencatat Pembayaran untuk Item PO Tertentu (DP atau Pelunasan)
+   * - Tidak boleh untuk PO yang dibatalkan.
+   * - Tidak boleh melebihi sisa tagihan (kelebihan bayar ditolak).
    */
   function recordPayment(poId, paymentData) {
     if (!poId) throw new Error("poId wajib diisi.");
@@ -165,17 +214,20 @@ const POService = (function() {
 
     return DatabaseHelper.withLock(30000, function() {
       const rawAmt = paymentData.amount !== undefined ? paymentData.amount : paymentData.payment_amount;
-      const amount = parseFloat(rawAmt);
-      if (isNaN(amount) || amount <= 0) {
+      const amount = Number(rawAmt);
+      if (!isFinite(amount) || amount <= 0) {
         throw new Error("Nominal pembayaran harus lebih dari 0.");
+      }
+      if (!Number.isInteger(amount)) {
+        throw new Error("Nominal pembayaran harus dalam rupiah bulat (tanpa desimal).");
       }
 
       const poRow = DatabaseHelper.getRowByPk("PRE_ORDER", "po_id", poId);
       if (!poRow) throw new Error("PO dengan ID " + poId + " tidak ditemukan.");
 
-      // Cek Idempotency Key
-      if (paymentData.idempotency_key) {
-        const existingIdemp = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => p.notes && String(p.notes).includes(paymentData.idempotency_key));
+      const idempTag = paymentData.idempotency_key ? "[IDEMP:" + paymentData.idempotency_key + "]" : "";
+      if (idempTag) {
+        const existingIdemp = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => p.notes && String(p.notes).indexOf(idempTag) !== -1);
         if (existingIdemp.length > 0) {
           const p = existingIdemp[0];
           return {
@@ -183,76 +235,56 @@ const POService = (function() {
             idempotent: true,
             payment_id: p.payment_id,
             po_id: p.po_id,
-            amount_paid: Number(p.amount) || 0,
+            amount_paid: DatabaseHelper.num(p.amount),
             payment_status: poRow.payment_status,
             new_status: poRow.payment_status
           };
         }
       }
 
+      if (poRow.fulfillment_status === "CANCELLED") {
+        throw new Error("PO " + poId + " sudah dibatalkan. Pembayaran tidak dapat dicatat.");
+      }
+
+      const totalOrder = DatabaseHelper.num(poRow.total_order);
+      const before = sumPayments(poId);
+      const remainingBefore = totalOrder - before.net;
+      if (amount > remainingBefore) {
+        throw new Error("Nominal pembayaran (Rp" + amount.toLocaleString("id-ID") + ") melebihi sisa tagihan PO (Rp" +
+          Math.max(0, remainingBefore).toLocaleString("id-ID") + ").");
+      }
+
       const now = new Date();
       const paymentDate = paymentData.payment_date ? new Date(paymentData.payment_date) : now;
+      if (isNaN(paymentDate.getTime())) throw new Error("Tanggal pembayaran tidak valid.");
       const createdBy = paymentData.created_by || "SYSTEM";
+      assertOpen(paymentDate);
 
-      // Validasi Periode Buku: Mencegah pembayaran PO dicatat pada periode yang sudah CLOSED
-      if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
-        ClosingService.assertPeriodOpenForTransaction(paymentDate);
-      }
-      const paymentId = "POP-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
-
-      // 1. Simpan baris riwayat pembayaran di PEMBAYARAN_PO
-      const paymentRecord = {
+      const paymentId = DatabaseHelper.newId("POP", now);
+      DatabaseHelper.insertRow("PEMBAYARAN_PO", {
         payment_id: paymentId,
         po_id: poId,
         payment_date: paymentDate,
         amount: amount,
         payment_method: paymentData.payment_method || "QRIS",
-        notes: (paymentData.notes || "") + (paymentData.idempotency_key ? " [IDEMP:" + paymentData.idempotency_key + "]" : ""),
+        notes: (paymentData.notes || "") + (idempTag ? " " + idempTag : ""),
         created_by: createdBy
-      };
-      DatabaseHelper.insertRow("PEMBAYARAN_PO", paymentRecord);
+      });
 
-      // 2. Hitung akumulasi seluruh pembayaran untuk PO ini
-      const allPayments = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => String(p.po_id) === String(poId));
-      const totalPaid = allPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-      const totalOrder = Number(poRow.total_order) || 0;
+      const totalPaid = before.net + amount;
       const remainingBalance = Math.max(0, totalOrder - totalPaid);
-
-      // 3. Tentukan status pembayaran baru dan tanggal pelunasan (settlement_date)
       let newPaymentStatus = "UNPAID";
-      let settlementDate = poRow.settlement_date || "";
-      let allocatedHpp = Number(poRow.allocated_hpp) || 0;
-      let hppStatus = poRow.hpp_status || "PENDING_ALLOCATION";
-
+      let settlementDate = "";
       if (totalPaid >= totalOrder) {
         newPaymentStatus = "PAID";
-        // SETTLEMENT_DATE: Pengakuan omzet baku pada tanggal pelunasan penuh!
-        settlementDate = paymentDate;
-
-        // Jika allocated_hpp belum ada, coba cari snapshot HPP dari batch persediaan aktif
-        if (allocatedHpp <= 0) {
-          try {
-            const activeBatches = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", function(b) {
-              return String(b.variant_id) === String(poRow.variant_id) && (Number(b.remaining_qty) > 0 || Number(b.quantity) > 0);
-            });
-            if (activeBatches.length > 0) {
-              const hppUnit = parseFloat(activeBatches[0].unit_cost) || 0;
-              allocatedHpp = hppUnit * (parseInt(poRow.quantity, 10) || 1);
-              hppStatus = "RECOGNIZED";
-            }
-          } catch (e) {}
-        }
+        settlementDate = paymentDate; // tanggal pelunasan penuh
       } else if (totalPaid > 0) {
         newPaymentStatus = "PARTIAL";
-        settlementDate = ""; // Belum diakui sebagai omzet
       }
 
-      // 4. Update tabel PRE_ORDER
       DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, {
         payment_status: newPaymentStatus,
-        settlement_date: settlementDate,
-        allocated_hpp: allocatedHpp,
-        hpp_status: hppStatus
+        settlement_date: settlementDate
       });
 
       DatabaseHelper.logActivity(
@@ -273,7 +305,7 @@ const POService = (function() {
         remaining_balance: remainingBalance,
         payment_status: newPaymentStatus,
         new_status: newPaymentStatus,
-        settlement_date: settlementDate ? (settlementDate instanceof Date ? Utilities.formatDate(settlementDate, "GMT+7", "yyyy-MM-dd") : String(settlementDate).substring(0, 10)) : ""
+        settlement_date: settlementDate ? Utilities.formatDate(settlementDate, "Asia/Jakarta", "yyyy-MM-dd") : ""
       };
     });
   }
@@ -287,14 +319,14 @@ const POService = (function() {
     if (!po) return null;
 
     const payments = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => String(p.po_id) === String(poId));
-    const totalPaid = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-    const totalOrder = Number(po.total_order) || 0;
+    const sums = sumPayments(poId);
+    const totalOrder = DatabaseHelper.num(po.total_order);
 
     return {
       po: po,
       payments: payments,
-      total_paid: totalPaid,
-      remaining_balance: Math.max(0, totalOrder - totalPaid)
+      total_paid: sums.net,
+      remaining_balance: Math.max(0, totalOrder - sums.net)
     };
   }
 
@@ -310,6 +342,7 @@ const POService = (function() {
 
       const po = DatabaseHelper.getRowByPk("PRE_ORDER", "po_id", poId);
       if (!po) throw new Error("PO " + poId + " tidak ditemukan.");
+      if (po.fulfillment_status === "CANCELLED") throw new Error("PO " + poId + " sudah dibatalkan.");
 
       DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, {
         procurement_status: newStatus
@@ -321,45 +354,45 @@ const POService = (function() {
   }
 
   /**
-   * Alokasi / Booking Stok untuk PO ketika Barang Fisik Telah Tersedia
+   * Booking Stok Milik Sendiri untuk PO ketika Barang Fisik Telah Tersedia.
+   * HPP TIDAK ditebak di sini: HPP diambil dari FIFO aktual saat barang diserahkan.
    */
   function allocateStockForPO(poId, stockCategory, createdBy) {
-    const po = DatabaseHelper.getRowByPk("PRE_ORDER", "po_id", poId);
-    if (!po) throw new Error("PO " + poId + " tidak ditemukan.");
-    if (po.fulfillment_status === "DELIVERED" || po.fulfillment_status === "CANCELLED") {
-      throw new Error("Tidak dapat mereservasi PO yang sudah selesai atau dibatalkan.");
-    }
-
-    const category = stockCategory || "OWNED";
-    const res = InventoryService.reserveStock(poId, po.variant_id, po.quantity, category, createdBy);
-
-    // Cari snapshot biaya perolehan HPP untuk varian ini dari batch persediaan aktif
-    let allocatedHpp = Number(po.allocated_hpp) || 0;
-    let hppStatus = po.hpp_status || "PENDING_ALLOCATION";
-    try {
-      const activeBatches = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", function(b) {
-        return String(b.variant_id) === String(po.variant_id) && (Number(b.remaining_qty) > 0 || Number(b.quantity) > 0);
-      });
-      if (activeBatches.length > 0) {
-        const hppUnit = parseFloat(activeBatches[0].unit_cost) || 0;
-        allocatedHpp = hppUnit * (parseInt(po.quantity, 10) || 1);
-        hppStatus = "RECOGNIZED";
+    return DatabaseHelper.withLock(30000, function() {
+      const po = DatabaseHelper.getRowByPk("PRE_ORDER", "po_id", poId);
+      if (!po) throw new Error("PO " + poId + " tidak ditemukan.");
+      if (po.fulfillment_status === "DELIVERED" || po.fulfillment_status === "CANCELLED") {
+        throw new Error("Tidak dapat mereservasi PO yang sudah selesai atau dibatalkan.");
       }
-    } catch (e) {}
+      const category = String(stockCategory || "OWNED").toUpperCase();
+      if (category !== "OWNED") {
+        throw new Error("Booking PO hanya dari stok milik sendiri (OWNED). Barang titipan vendor dijual melalui kasir agar hak vendor tercatat.");
+      }
 
-    DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, {
-      allocated_hpp: allocatedHpp,
-      hpp_status: hppStatus
+      const existing = getReservedQty(po);
+      const qty = parseInt(po.quantity, 10) || 0;
+      if (existing.qty >= qty) {
+        throw new Error("Stok untuk PO " + poId + " sudah di-booking sebelumnya (" + existing.qty + " unit).");
+      }
+      const toReserve = qty - existing.qty;
+      const res = InventoryService.reserveStock(poId, po.variant_id, toReserve, "OWNED", createdBy);
+
+      DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, {
+        reserved_qty: existing.qty + toReserve,
+        reserved_category: "OWNED",
+        hpp_status: "PENDING_FULFILLMENT"
+      });
+
+      DatabaseHelper.logActivity(createdBy, "ALLOCATE_PO_STOCK", "PRE_ORDER", poId, "Stok " + toReserve + " unit berhasil di-booking untuk PO " + poId);
+      return Object.assign({}, res, { reserved_qty: existing.qty + toReserve, hpp_status: "PENDING_FULFILLMENT" });
     });
-
-    DatabaseHelper.logActivity(createdBy, "ALLOCATE_PO_STOCK", "PRE_ORDER", poId, "Stok " + po.quantity + " unit berhasil di-booking untuk PO " + poId + (allocatedHpp > 0 ? " (HPP: Rp" + allocatedHpp + ")" : ""));
-    return Object.assign({}, res, { allocated_hpp: allocatedHpp, hpp_status: hppStatus });
   }
 
   /**
-   * Penyerahan Barang PO kepada Pelanggan (Fulfillment)
+   * Penyerahan Barang PO kepada Pelanggan (Fulfillment).
+   * Memotong batch FIFO dan mencatat HPP aktual pada PO.
    */
-  function fulfillPO(poId, stockCategory, createdBy) {
+  function fulfillPO(poId, stockCategory, createdBy, fulfillmentDate, sourceBatchId) {
     return DatabaseHelper.withLock(30000, function() {
       const po = DatabaseHelper.getRowByPk("PRE_ORDER", "po_id", poId);
       if (!po) throw new Error("PO " + poId + " tidak ditemukan.");
@@ -369,41 +402,56 @@ const POService = (function() {
       if (po.fulfillment_status === "CANCELLED") {
         throw new Error("Tidak dapat menyerahkan PO yang telah dibatalkan.");
       }
+      const now = new Date();
+      const deliveredAt = fulfillmentDate ? new Date(fulfillmentDate) : now;
+      if (isNaN(deliveredAt.getTime())) throw new Error("Tanggal penyerahan tidak valid.");
+      if (deliveredAt.getTime() > now.getTime() + 5 * 60 * 1000) throw new Error("Tanggal penyerahan tidak boleh di masa depan.");
+      assertOpen(deliveredAt);
 
-      const category = stockCategory || "OWNED";
-      // Eksekusi pemotongan fisik & pelepasan reservasi di InventoryService
-      InventoryService.fulfillReservedStock(poId, po.variant_id, po.quantity, category, createdBy);
+      const reserved = getReservedQty(po);
+      if (reserved.qty > 0 && reserved.category !== "OWNED") {
+        throw new Error("PO ini di-booking dari stok titipan (data lama). Batalkan booking lalu jual melalui kasir agar hak vendor tercatat.");
+      }
+      const res = InventoryService.fulfillReservedStock(poId, po.variant_id, po.quantity, "OWNED", createdBy, reserved.qty, sourceBatchId || "");
 
       DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, {
-        fulfillment_status: "DELIVERED"
+        fulfillment_status: "DELIVERED",
+        fulfillment_date: deliveredAt,
+        reserved_qty: 0,
+        allocated_hpp: res.total_hpp,
+        hpp_status: "RECOGNIZED"
       });
 
-      DatabaseHelper.logActivity(createdBy, "FULFILL_PO", "PRE_ORDER", poId, "Barang PO " + poId + " diserahkan kepada customer.");
-      return { success: true, poId: poId, fulfillment_status: "DELIVERED" };
+      // Insentif vendor per pasang terjual (barang beli putus, mis. Dzaki): dihitung pada tanggal barang diserahkan.
+      if (typeof VendorService !== "undefined" && VendorService.recordSaleIncentives) VendorService.recordSaleIncentives("PO", poId, deliveredAt, po.variant_id,
+        (res.allocations || []).map(a => ({ batch_id: a.batch_id, quantity: a.quantity, source_detail_id: poId + ":" + a.batch_id })), createdBy);
+
+      DatabaseHelper.logActivity(createdBy, "FULFILL_PO", "PRE_ORDER", poId, "Barang PO " + poId + " diserahkan kepada customer. HPP FIFO: Rp" + res.total_hpp);
+      return { success: true, poId: poId, fulfillment_status: "DELIVERED", allocated_hpp: res.total_hpp };
     });
   }
 
   /**
-   * Pembatalan Pesanan PO & Pencatatan Refund Akumulatif
-   * 
-   * @param {string} poId
-   * @param {string} reason
-   * @param {number} [refundAmount] Nominal refund yang dikembalikan ke pelanggan (opsional)
-   * @param {string} [paymentMethod] Metode pengembalian uang (misal: TRANSFER_BCA)
-   * @param {string} [stockCategory] Kategori stok ('OWNED' atau 'CONSIGNMENT')
-   * @param {string} [createdBy] User yang mengeksekusi
-   * @param {string} [idempotencyKey]
+   * Pembatalan Pesanan PO & Pencatatan Refund Akumulatif.
+   * Dana yang TIDAK direfund menjadi "Pendapatan Lain (DP Hangus)" pada bulan pembatalan.
    */
   function cancelPO(poId, reason, refundAmount, paymentMethod, stockCategory, createdBy, idempotencyKey) {
+    // Kompatibilitas tanda tangan lama: cancelPO(poId, reason, stockCategory, createdBy)
+    if (typeof refundAmount === "string" && /^(OWNED|CONSIGNMENT)$/i.test(refundAmount)) {
+      createdBy = paymentMethod;
+      stockCategory = refundAmount;
+      paymentMethod = undefined;
+      refundAmount = 0;
+    }
     return DatabaseHelper.withLock(30000, function() {
       const po = DatabaseHelper.getRowByPk("PRE_ORDER", "po_id", poId);
       if (!po) throw new Error("PO " + poId + " tidak ditemukan.");
       if (po.fulfillment_status === "DELIVERED") {
         throw new Error("PO yang sudah diserahkan (DELIVERED) tidak dapat dibatalkan melalui fungsi ini.");
       }
-      // Cek Idempotency Key refund
-      if (idempotencyKey) {
-        const existingRef = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => p.notes && String(p.notes).includes(idempotencyKey));
+      const refTag = idempotencyKey ? "[Ref: " + idempotencyKey + "]" : "";
+      if (refTag) {
+        const existingRef = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => p.notes && String(p.notes).indexOf(refTag) !== -1);
         if (existingRef.length > 0) {
           return {
             success: true,
@@ -415,85 +463,72 @@ const POService = (function() {
         }
       }
 
-      // Validasi pembatalan berulang
-      if (po.fulfillment_status === "CANCELLED") {
+      const refundAmt = refundAmount !== undefined && refundAmount !== null && refundAmount !== "" ? Number(refundAmount) : 0;
+      if (!isFinite(refundAmt) || refundAmt < 0 || !Number.isInteger(refundAmt)) {
+        throw new Error("Nominal refund harus rupiah bulat dan tidak negatif.");
+      }
+
+      const alreadyCancelled = po.fulfillment_status === "CANCELLED";
+      if (alreadyCancelled) {
         if (po.payment_status === "REFUNDED") {
           throw new Error("PO ini sudah dibatalkan dan seluruh dana telah direfund penuh (Maksimal refund sisa: Rp0).");
         }
-        if (!refundAmount || parseFloat(refundAmount) <= 0) {
+        if (refundAmt <= 0) {
           throw new Error("PO ini sudah dibatalkan sebelumnya.");
         }
       }
 
       const now = new Date();
       const creator = createdBy || "SYSTEM";
+      assertOpen(now);
 
-      // 1. Hitung Seluruh Pembayaran dan Refund Sebelumnya
-      const allPayments = DatabaseHelper.getAllRows("PEMBAYARAN_PO", p => String(p.po_id) === String(poId));
-      let totalPaidReceived = 0;
-      let totalPreviousRefund = 0;
+      const sums = sumPayments(poId);
+      const maxRefundAllowed = Math.max(0, sums.net);
 
-      allPayments.forEach(p => {
-        const amt = Number(p.amount) || 0;
-        if (amt > 0) totalPaidReceived += amt;
-        else if (amt < 0) totalPreviousRefund += Math.abs(amt);
-      });
-
-      const maxRefundAllowed = Math.max(0, totalPaidReceived - totalPreviousRefund);
-      const refundAmt = refundAmount !== undefined && refundAmount !== null ? parseFloat(refundAmount) : 0;
-
-      // 2. Validasi Refund Akumulatif
       if (refundAmt > 0) {
         if (refundAmt > maxRefundAllowed) {
-          throw new Error("Nominal refund (Rp" + refundAmt.toLocaleString("id-ID") + ") melebihi sisa dana yang dapat direfund (Rp" + maxRefundAllowed.toLocaleString("id-ID") + " dari total pembayaran diterima Rp" + totalPaidReceived.toLocaleString("id-ID") + ").");
+          throw new Error("Nominal refund (Rp" + refundAmt.toLocaleString("id-ID") + ") melebihi sisa dana yang dapat direfund (Rp" + maxRefundAllowed.toLocaleString("id-ID") + " dari total pembayaran diterima Rp" + sums.gross.toLocaleString("id-ID") + ").");
         }
-
-        // Catat pengembalian dana di PEMBAYARAN_PO sebagai nilai negatif
-        const refundId = "REF-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
         DatabaseHelper.insertRow("PEMBAYARAN_PO", {
-          payment_id: refundId,
+          payment_id: DatabaseHelper.newId("REF", now),
           po_id: poId,
           payment_date: now,
           amount: -refundAmt,
           payment_method: paymentMethod || "TRANSFER_BCA",
-          notes: "Refund Pembatalan PO: " + (reason || "Pembatalan pesanan") + (idempotencyKey ? " [Ref: " + idempotencyKey + "]" : ""),
+          notes: "Refund Pembatalan PO: " + (reason || "Pembatalan pesanan") + (refTag ? " " + refTag : ""),
           created_by: creator
         });
       }
 
-      // 3. Lepaskan reservasi stok fisik jika belum dibatalkan sebelumnya
+      // Lepaskan HANYA booking milik PO ini
       let reservationReleased = false;
-      if (po.fulfillment_status !== "CANCELLED") {
-        try {
-          if (typeof InventoryService !== "undefined" && InventoryService.releaseReservation) {
-            InventoryService.releaseReservation(poId, po.variant_id, po.quantity, stockCategory || "OWNED", creator);
-            reservationReleased = true;
-          }
-        } catch (e) {
-          // Abaikan jika memang belum di-reserve
+      if (!alreadyCancelled) {
+        const reserved = getReservedQty(po);
+        if (reserved.qty > 0) {
+          InventoryService.releaseReservation(poId, po.variant_id, reserved.qty, reserved.category, creator);
+          reservationReleased = true;
         }
       }
 
-      // 4. Tentukan status pembayaran baru
-      const newTotalRefund = totalPreviousRefund + (refundAmt > 0 ? refundAmt : 0);
+      const newTotalRefund = sums.refunds + refundAmt;
       let newPaymentStatus = po.payment_status;
-
-      if (totalPaidReceived > 0) {
-        if (newTotalRefund >= totalPaidReceived) {
-          newPaymentStatus = "REFUNDED";
-        } else if (newTotalRefund > 0) {
-          newPaymentStatus = "PARTIAL_REFUNDED";
-        }
+      if (sums.gross > 0) {
+        if (newTotalRefund >= sums.gross) newPaymentStatus = "REFUNDED";
+        else if (newTotalRefund > 0) newPaymentStatus = "PARTIAL_REFUNDED";
       } else {
         newPaymentStatus = "UNPAID";
       }
 
-      // 5. Update tabel PRE_ORDER
-      DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, {
+      const updates = {
         fulfillment_status: "CANCELLED",
         payment_status: newPaymentStatus,
-        notes: (po.notes ? po.notes + " | " : "") + "DIBATALKAN: " + (reason || "Tanpa alasan")
-      });
+        reserved_qty: 0
+      };
+      if (!alreadyCancelled) {
+        updates.cancelled_at = now;
+        updates.notes = (po.notes ? po.notes + " | " : "") + "DIBATALKAN: " + (reason || "Tanpa alasan");
+      }
+      DatabaseHelper.updateRowByPk("PRE_ORDER", "po_id", poId, updates);
 
       DatabaseHelper.logActivity(
         creator,
@@ -509,8 +544,9 @@ const POService = (function() {
         fulfillment_status: "CANCELLED",
         payment_status: newPaymentStatus,
         refund_amount: refundAmt,
-        total_paid_received: totalPaidReceived,
+        total_paid_received: sums.gross,
         total_refunded: newTotalRefund,
+        retained_amount: sums.net - refundAmt,
         reservation_released: reservationReleased
       };
     });
@@ -522,6 +558,49 @@ const POService = (function() {
    * @param {Object} [filters] { payment_status, procurement_status, fulfillment_status, startDate, endDate, search }
    * @param {string} [callerToken]
    */
+  // ---------------------------------------------------------------------------
+  // PROSPEK CRM: calon pembeli yang belum bayar. Tidak memengaruhi stok, tagihan, kas, maupun laba.
+  // stage: TANYA (baru tanya) → BELUM_BAYAR (sudah pilih produk) → JADI_PO (sudah dibuat PO) / BATAL
+  // ---------------------------------------------------------------------------
+  const PROSPECT_STAGES = ["TANYA", "BELUM_BAYAR", "JADI_PO", "BATAL"];
+
+  function addProspect(data) {
+    if (!data || !String(data.customer_name || "").trim()) throw new Error("Nama calon pembeli wajib diisi.");
+    const stage = String(data.stage || "TANYA").toUpperCase();
+    if (PROSPECT_STAGES.indexOf(stage) === -1) throw new Error("Tahap prospek tidak valid: " + stage);
+    const now = new Date();
+    const row = {
+      prospect_id: DatabaseHelper.newId("PRS", now), batch: data.batch || "", customer_name: String(data.customer_name).trim(),
+      customer_contact: data.customer_contact || "", product_text: data.product_text || "", color: data.color || "", size: data.size || "",
+      price: Number(data.price) || 0, paid: Number(data.paid) || 0, status_text: data.status_text || "", pj: data.pj || "",
+      chat_date: data.chat_date || "", stage: stage, notes: data.notes || "", converted_po_id: "",
+      created_by: data.created_by || "SYSTEM", created_at: now, updated_at: now
+    };
+    DatabaseHelper.insertRow("PROSPEK_PO", row);
+    return { success: true, prospect_id: row.prospect_id };
+  }
+
+  function listProspects() {
+    let rows = [];
+    try { rows = DatabaseHelper.getAllRows("PROSPEK_PO"); } catch (e) { rows = []; }
+    const order = { BELUM_BAYAR: 0, TANYA: 1, JADI_PO: 2, BATAL: 3 };
+    rows.sort((a, b) => (order[a.stage] - order[b.stage]) || (new Date(b.chat_date || 0).getTime() - new Date(a.chat_date || 0).getTime()));
+    return { success: true, count: rows.length, prospects: rows };
+  }
+
+  function updateProspectStage(prospectId, stage, notes, updatedBy, convertedPoId) {
+    const st = String(stage || "").toUpperCase();
+    if (PROSPECT_STAGES.indexOf(st) === -1) throw new Error("Tahap prospek tidak valid: " + stage);
+    const row = DatabaseHelper.getRowByPk("PROSPEK_PO", "prospect_id", prospectId);
+    if (!row) throw new Error("Prospek " + prospectId + " tidak ditemukan.");
+    DatabaseHelper.updateRowByPk("PROSPEK_PO", "prospect_id", prospectId, {
+      stage: st, notes: notes !== undefined && notes !== null ? String(notes) : row.notes,
+      converted_po_id: convertedPoId || row.converted_po_id || "", updated_at: new Date()
+    });
+    DatabaseHelper.logActivity(updatedBy || "SYSTEM", "UPDATE_PROSPECT", "PRE_ORDER", prospectId, "Prospek " + row.customer_name + " → " + st);
+    return { success: true, prospect_id: prospectId, stage: st };
+  }
+
   function getPOList(filters, callerToken) {
     filters = filters || {};
     const allPOs = DatabaseHelper.getAllRows("PRE_ORDER");
@@ -619,6 +698,11 @@ const POService = (function() {
         quantity: Number(po.quantity) || 1,
         selling_price: Number(po.selling_price) || 0,
         total_order: totalOrder,
+        total_amount: totalOrder,
+        reserved_qty: getReservedQty(po).qty,
+        fulfillment_date: po.fulfillment_date || "",
+        allocated_hpp: DatabaseHelper.num(po.allocated_hpp),
+        hpp_status: po.hpp_status || "",
         supplier: po.supplier || "-",
         estimated_arrival: po.estimated_arrival,
         payment_status: po.payment_status,
@@ -642,8 +726,11 @@ const POService = (function() {
   }
 
   /**
-   * Mengambil Omzet PO Resmi yang Diakui pada Bulan dan Tahun Tertentu
-   * HANYA mengambil PO yang status pembayarannya PAID dan settlement_date berada pada periode tersebut.
+   * Omzet PO yang diakui pada bulan tertentu.
+   * Diakui HANYA bila PO LUNAS (PAID) dan SUDAH DISERAHKAN (DELIVERED),
+   * pada tanggal = yang terakhir di antara tanggal pelunasan dan tanggal penyerahan.
+   * HPP = HPP FIFO aktual saat penyerahan.
+   * Juga menghitung pendapatan lain dari dana PO batal yang tidak direfund (DP hangus).
    */
   function getRecognizedMonthlyPO(month, year) {
     let targetMonth, targetYear;
@@ -655,35 +742,126 @@ const POService = (function() {
       targetMonth = parseInt(month, 10);
       targetYear = parseInt(year, 10);
     }
+    const num = DatabaseHelper.num;
+    const targetKey = targetYear * 12 + (targetMonth - 1);
+    const keyOf = function(v) {
+      if (v === "" || v === null || v === undefined) return null;
+      const d = v instanceof Date ? v : new Date(v);
+      if (isNaN(d.getTime())) return null;
+      return d.getFullYear() * 12 + d.getMonth();
+    };
+    const toTime = function(v) {
+      if (v === "" || v === null || v === undefined) return null;
+      const d = v instanceof Date ? v : new Date(v);
+      return isNaN(d.getTime()) ? null : d.getTime();
+    };
 
-    const paidPOs = DatabaseHelper.getAllRows("PRE_ORDER", po => {
-      if (po.payment_status !== "PAID" || !po.settlement_date) return false;
-      const sDate = new Date(po.settlement_date);
-      return (sDate.getMonth() + 1) === targetMonth && sDate.getFullYear() === targetYear;
+    const modeRow = DatabaseHelper.getRowByPk("PENGATURAN", "setting_key", "PO_REVENUE_RECOGNITION");
+    const mode = modeRow && String(modeRow.setting_value).trim().toUpperCase() === "SETTLEMENT" ? "SETTLEMENT" : "DELIVERY";
+
+    const allPOs = DatabaseHelper.getAllRows("PRE_ORDER");
+    const paymentsByPo = {};
+    DatabaseHelper.getAllRows("PEMBAYARAN_PO").forEach(p => {
+      (paymentsByPo[p.po_id] = paymentsByPo[p.po_id] || []).push(p);
     });
 
-    const totalRecognizedOmzet = paidPOs.reduce((sum, po) => sum + (Number(po.total_order) || 0), 0);
-    let totalRecognizedHpp = 0;
+    const recognized = [];
     const pendingHppPOs = [];
+    let totalRecognizedOmzet = 0;
+    let totalRecognizedHpp = 0;
+    let forfeitedIncome = 0;
+    const forfeitedRecords = [];
 
-    paidPOs.forEach(po => {
-      const hppVal = Number(po.allocated_hpp) || 0;
-      if (hppVal > 0) {
-        totalRecognizedHpp += hppVal;
-      } else {
-        pendingHppPOs.push(po);
+    let estimatedHppUsed = 0;
+    let hppTrueUp = 0;
+    const estimatedRecords = [];
+    const trueUpRecords = [];
+
+    allPOs.forEach(po => {
+      const recognizable = mode === "SETTLEMENT"
+        ? (po.payment_status === "PAID" && po.fulfillment_status !== "CANCELLED")
+        : (po.payment_status === "PAID" && po.fulfillment_status === "DELIVERED");
+      if (recognizable) {
+        const sTime = toTime(po.settlement_date);
+        const fTime = toTime(po.fulfillment_date);
+        let recTime;
+        if (mode === "SETTLEMENT") recTime = sTime;
+        else recTime = (sTime === null && fTime === null) ? null : Math.max(sTime || 0, fTime || 0);
+        const recKey = recTime === null ? null : keyOf(new Date(recTime));
+        const hppKnown = po.fulfillment_status === "DELIVERED" &&
+          (String(po.hpp_status).toUpperCase() === "RECOGNIZED" || num(po.allocated_hpp) > 0);
+        const fKey = keyOf(po.fulfillment_date);
+        const estimated = num(po.estimated_hpp);
+        // Mode SETTLEMENT (cara sheet): omzet diakui di bulan lunas. Bila barang belum diserahkan
+        // sampai akhir bulan itu, HPP memakai perkiraan modal; selisih dengan HPP FIFO sebenarnya
+        // dibukukan di bulan barang diserahkan (tidak mengubah bulan yang sudah ditutup).
+        const usesEstimate = mode === "SETTLEMENT" && estimated > 0 && recKey !== null &&
+          !(hppKnown && fKey !== null && fKey <= recKey);
+
+        if (usesEstimate && hppKnown && fKey === targetKey && recKey < targetKey) {
+          const diff = num(po.allocated_hpp) - estimated;
+          if (diff !== 0) {
+            hppTrueUp += diff;
+            trueUpRecords.push({ po_id: po.po_id, estimated_hpp: estimated, actual_hpp: num(po.allocated_hpp), difference: diff });
+          }
+        }
+
+        if (recKey === null || recKey !== targetKey) return;
+        totalRecognizedOmzet += num(po.total_order);
+        if (usesEstimate) {
+          totalRecognizedHpp += estimated;
+          estimatedHppUsed += estimated;
+          estimatedRecords.push(po);
+        } else if (hppKnown) {
+          totalRecognizedHpp += num(po.allocated_hpp);
+        } else {
+          pendingHppPOs.push(po);
+        }
+        recognized.push(po);
+        return;
+      }
+
+      if (po.fulfillment_status === "CANCELLED") {
+        const cancelKey = keyOf(po.cancelled_at);
+        if (cancelKey === null || targetKey < cancelKey) return;
+        const pmts = paymentsByPo[po.po_id] || [];
+        let amount = 0;
+        if (targetKey === cancelKey) {
+          pmts.forEach(p => {
+            const amt = num(p.amount);
+            const k = keyOf(p.payment_date);
+            if (amt > 0) amount += amt;
+            else if (amt < 0 && k !== null && k <= cancelKey) amount += amt;
+          });
+        } else {
+          pmts.forEach(p => {
+            const amt = num(p.amount);
+            if (amt < 0 && keyOf(p.payment_date) === targetKey) amount += amt;
+          });
+        }
+        if (amount !== 0) {
+          forfeitedIncome += amount;
+          forfeitedRecords.push({ po_id: po.po_id, amount: amount });
+        }
       }
     });
 
     return {
       month: targetMonth,
       year: targetYear,
-      count: paidPOs.length,
+      recognition_mode: mode,
+      count: recognized.length,
       totalOmzet: totalRecognizedOmzet,
-      totalHpp: totalRecognizedHpp,
+      totalHpp: totalRecognizedHpp + hppTrueUp,
+      estimatedHppUsed: estimatedHppUsed,
+      estimatedHppCount: estimatedRecords.length,
+      hppTrueUp: hppTrueUp,
+      trueUpRecords: trueUpRecords,
       pendingHppCount: pendingHppPOs.length,
       pendingHppRecords: pendingHppPOs,
-      records: paidPOs
+      forfeitedIncome: forfeitedIncome,
+      forfeitedRecords: forfeitedRecords,
+      records: recognized
     };
   }
 
@@ -696,6 +874,9 @@ const POService = (function() {
     allocateStockForPO: allocateStockForPO,
     fulfillPO: fulfillPO,
     cancelPO: cancelPO,
-    getRecognizedMonthlyPO: getRecognizedMonthlyPO
+    getRecognizedMonthlyPO: getRecognizedMonthlyPO,
+    addProspect: addProspect,
+    listProspects: listProspects,
+    updateProspectStage: updateProspectStage
   };
 })();

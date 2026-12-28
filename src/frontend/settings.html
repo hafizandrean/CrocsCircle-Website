@@ -74,7 +74,7 @@
         <div>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
             <h1 style="margin: 0; font-size: 1.35rem; font-weight: 800; color: var(--primary);">Pengaturan Sistem</h1>
-            <span style="display: inline-flex; align-items: center; gap: 0.4rem; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.75rem; font-weight: 700;">
+            <span style="display: none; align-items: center; gap: 0.4rem; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.75rem; font-weight: 700;">
               <i class="fa-solid fa-shield-halved" style="color: var(--accent);"></i> Owner Configuration
             </span>
           </div>
@@ -163,17 +163,39 @@
                 <input type="number" id="settingOwner2Pct" min="0" max="100" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;">
               </div>
               <div>
-                <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Dana Darurat (%):</label>
-                <input type="number" id="settingEmergencyPct" min="0" max="100" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;">
+                <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Dana Darurat (% dari sisa keuntungan):</label>
+                <input type="number" id="settingEmergencyPct" min="0" max="100" step="0.01" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;">
               </div>
               <div>
-                <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Laba Ditahan (%):</label>
-                <input type="number" id="settingRetainedPct" min="0" max="100" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;">
+                <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Laba Ditahan (otomatis):</label>
+                <input type="text" id="settingRetainedPct" readonly tabindex="-1" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700; background: #F3F4F6; color: var(--text-muted);">
               </div>
             </div>
             
+            <p id="allocationExplain" style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 1rem 0;">Gaji owner = % dari laba bersih. Dana darurat = % dari sisa keuntungan setelah gaji (aturan sheet). Sisanya otomatis menjadi laba ditahan.</p>
+
             <div id="allocationSumWarning" style="display: none; background: #FEF2F2; border: 1px solid #FCA5A5; color: #991B1B; padding: 0.65rem 1rem; border-radius: 6px; font-size: 0.82rem; font-weight: 600; margin-bottom: 1rem;">
-              <i class="fa-solid fa-triangle-exclamation"></i> Total seluruh alokasi harus persis 100%. Saat ini: <span id="currentTotalAllocation">0</span>%
+              <i class="fa-solid fa-triangle-exclamation"></i> Total gaji owner tidak boleh lebih dari 100% dan dana darurat harus 0 - 100% dari sisa. Total gaji saat ini: <span id="currentTotalAllocation">0</span>%
+            </div>
+
+            <h3 style="font-size: 1.05rem; margin: 1.25rem 0 0.75rem; color: var(--primary);"><i class="fa-solid fa-scale-balanced"></i> Aturan Laba Rugi Bulanan</h3>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
+              <div class="form-group">
+                <label for="settingHppBasis">Dasar HPP (harga pokok barang terjual)</label>
+                <select id="settingHppBasis" class="form-control">
+                  <option value="MODAL">Modal saja — ongkir masuk arus kas (cara sheet perusahaan)</option>
+                  <option value="FULL">Modal + ongkir (standar akuntansi)</option>
+                </select>
+                <small style="color: var(--text-muted);">Berlaku untuk barang yang diterima setelah diubah. Tagihan & kas keluar ke supplier tidak berubah. Insentif vendor per pasang terjual tidak pernah masuk HPP.</small>
+              </div>
+              <div class="form-group">
+                <label for="settingPoRecognition">Omzet Pre-Order diakui saat</label>
+                <select id="settingPoRecognition" class="form-control">
+                  <option value="SETTLEMENT">Bulan lunas, walau barang belum diserahkan (cara sheet perusahaan)</option>
+                  <option value="DELIVERY">Lunas &amp; barang sudah diserahkan</option>
+                </select>
+                <small style="color: var(--text-muted);">Dengan "Bulan lunas", HPP sementara diambil dari perkiraan modal yang diisi saat membuat PO; selisih dengan modal sebenarnya dicatat di bulan barang diserahkan. PO lunas tanpa perkiraan modal dan belum diserahkan akan menahan tutup buku.</small>
+              </div>
             </div>
 
             <div style="display: flex; justify-content: flex-end;">
@@ -191,6 +213,16 @@
               <i class="fa-solid fa-users-gear"></i> Daftar Akun Pengguna & Hak Akses
             </h3>
           </div>
+          <div style="padding: 1rem 1.25rem 0;">
+            <div class="form-guide" style="display:block; font-size:0.8rem; margin-bottom:0.75rem;"><b>Tambah akun admin</b> untuk karyawan / part-time. Admin bisa input penjualan, PO, stok masuk, dan pengeluaran, tapi <b>tidak bisa</b> melihat modal, laporan keuangan, atau pengaturan.</div>
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem; align-items:end;">
+              <div><label class="form-label">Nama lengkap</label><input type="text" id="newAdmName" class="form-input" placeholder="mis. Part-time Desember"></div>
+              <div><label class="form-label">Username</label><input type="text" id="newAdmUser" class="form-input" placeholder="huruf kecil, tanpa spasi" autocomplete="off"></div>
+              <div><label class="form-label">Password awal</label><input type="password" id="newAdmPass" class="form-input" placeholder="min. 10 karakter, huruf + angka" autocomplete="new-password"></div>
+              <div><button class="btn btn-primary" id="newAdmBtn" onclick="submitCreateAdmin()" style="width:100%;"><i class="fa-solid fa-user-plus"></i> Buat Akun Admin</button></div>
+            </div>
+            <div id="newAdmAlert" style="display:none; margin-top:0.5rem; font-size:0.82rem;"></div>
+          </div>
           <div style="overflow-x: auto;">
             <table class="admin-table">
               <thead>
@@ -200,6 +232,7 @@
                   <th>Username</th>
                   <th style="text-align: center;">Peran (Role)</th>
                   <th style="text-align: center;">Status</th>
+                  <th style="text-align: center;">Aksi</th>
                 </tr>
               </thead>
               <tbody id="usersTableBody">
@@ -209,6 +242,122 @@
           </div>
         </div>
 
+
+        <!-- Section: Vendor & Kesepakatan -->
+        <div class="admin-card" style="margin-bottom: 1.5rem;">
+          <div class="admin-card-header" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+            <h3 style="font-size: 1.05rem; margin: 0; color: var(--primary);"><i class="fa-solid fa-truck-field"></i> Vendor & Kesepakatan</h3>
+            <button class="btn btn-primary btn-sm" onclick="openVendorModal('')"><i class="fa-solid fa-plus"></i> Tambah Vendor</button>
+          </div>
+          <div style="padding: 0.75rem 1.25rem 0; font-size: 0.8rem; color: var(--text-muted);">Dipakai otomatis: <b>insentif per pasang terjual</b> (barang beli putus) jadi tagihan ke vendor setiap barangnya laku, dan <b>komisi / hak vendor / harga minimum</b> jadi isian awal saat terima barang titipan baru. Perubahan <b>tidak mengubah</b> penjualan yang sudah tercatat, dan tidak mengubah barang titipan yang sudah punya syarat sendiri (ubah per barang di Produk & Stok → Asal Stok).</div>
+          <div style="overflow-x:auto; padding: 0.75rem 1.25rem 1.25rem;">
+            <table class="admin-table">
+              <thead><tr><th>Vendor</th><th>Kontak</th><th>Jenis kerja sama</th><th>Kesepakatan</th><th style="text-align:center;">Status</th><th style="text-align:center;">Aksi</th></tr></thead>
+              <tbody id="vendorTableBody"><tr><td colspan="6" style="text-align:center; color:var(--text-muted);">Memuat...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Modal: Tambah / Edit Vendor -->
+        <div id="vendorModal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+          <div style="background:white; border-radius:12px; width:100%; max-width:620px; max-height:92vh; overflow-y:auto;">
+            <div style="padding:1rem 1.25rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+              <h3 id="vendorModalTitle" style="margin:0; font-size:1.05rem;">Vendor</h3>
+              <button onclick="closeVendorModal()" style="border:none; background:none; font-size:1.3rem; cursor:pointer;">&times;</button>
+            </div>
+            <div style="padding:1.25rem;">
+              <div style="font-weight:700; font-size:0.82rem; color:var(--primary); text-transform:uppercase; letter-spacing:0.03em; margin-bottom:0.5rem;">Data vendor</div>
+              <div class="form-row">
+                <div><label class="form-label">Nama vendor *</label><input type="text" id="vdName" class="form-input" placeholder="mis. Dzaki / Jaki"></div>
+                <div><label class="form-label">Jenis kerja sama</label>
+                  <select id="vdType" class="form-input" onchange="toggleVendorTerms()">
+                    <option value="BUY_STOCK_FROM_VENDOR">Beli putus (kita beli stoknya)</option>
+                    <option value="SELLER_FOR_VENDOR">Titip jual (barang vendor, kita jualkan)</option>
+                    <option value="BOTH">Keduanya</option>
+                  </select></div>
+              </div>
+              <div class="form-row" style="margin-top:0.75rem;">
+                <div><label class="form-label">Nama kontak (PIC)</label><input type="text" id="vdPic" class="form-input"></div>
+                <div><label class="form-label">No. WhatsApp</label><input type="tel" id="vdPhone" class="form-input" placeholder="08xxxxxxxxxx"></div>
+              </div>
+              <div style="margin-top:0.75rem;"><label class="form-label">Alamat / toko</label><input type="text" id="vdAddress" class="form-input" placeholder="mis. Shopee / alamat gudang"></div>
+
+              <div id="vdBuyTerms">
+                <div style="font-weight:700; font-size:0.82rem; color:var(--primary); text-transform:uppercase; letter-spacing:0.03em; margin:1.1rem 0 0.5rem; padding-top:0.75rem; border-top:1px dashed var(--border);">Kesepakatan beli putus</div>
+                <label class="form-label">Insentif ke vendor per pasang yang TERJUAL</label>
+                <div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:0.45rem; line-height:1.45;">
+                  Setiap barang yang kita beli dari vendor ini berhasil laku, toko berhutang insentif ke vendor. Kalau tarifnya pernah berubah, tambahkan baris dengan tanggal mulainya.
+                  Kosongkan kalau tidak ada insentif (vendor biasa = 0).
+                </div>
+                <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
+                  <thead><tr style="color:var(--text-muted); font-size:0.72rem; text-transform:uppercase;"><th style="text-align:left; padding:0 0.4rem 0.3rem 0;">Berlaku untuk yang terjual mulai</th><th style="text-align:left; padding:0 0.4rem 0.3rem;">Insentif / pasang (Rp)</th><th></th></tr></thead>
+                  <tbody id="vdScheduleBody"></tbody>
+                </table>
+                <button type="button" class="btn btn-outline btn-sm" style="margin-top:0.4rem;" onclick="addScheduleRow('', '')"><i class="fa-solid fa-plus"></i> Tambah perubahan tarif</button>
+                <div id="vdSchedulePreview" style="margin-top:0.5rem; font-size:0.76rem; color:#1E40AF; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:6px; padding:0.45rem 0.6rem; display:none;"></div>
+                <span class="form-hint" style="display:block; margin-top:0.35rem;">Tagihannya muncul otomatis di <b>Pembelian Stok</b> (per bulan) saat barang laku di kasir atau PO diserahkan. Tidak mengurangi laba bulanan — sama dengan sheet.</span>
+              </div>
+              <div id="vdConsTerms">
+                <div style="font-weight:700; font-size:0.82rem; color:var(--primary); text-transform:uppercase; letter-spacing:0.03em; margin:1.1rem 0 0.5rem; padding-top:0.75rem; border-top:1px dashed var(--border);">Kesepakatan titip jual</div>
+                <div class="form-row">
+                  <div><label class="form-label">Cara bagi hasil</label>
+                    <select id="vdFeeType" class="form-input">
+                      <option value="FIXED_PER_UNIT">Toko dapat komisi Rp tetap per pasang</option>
+                      <option value="PERCENTAGE">Toko dapat komisi % dari harga jual</option>
+                    </select></div>
+                  <div><label class="form-label">Komisi toko (Rp atau %)</label><input type="number" id="vdFee" class="form-input" min="0" placeholder="kosongkan kalau pakai hak vendor tetap"></div>
+                </div>
+                <div class="form-row" style="margin-top:0.75rem;">
+                  <div><label class="form-label">Hak vendor tetap per pasang (Rp)</label><input type="number" id="vdFixedShare" class="form-input" min="0" placeholder="mis. 210000">
+                    <span class="form-hint">Kalau diisi: vendor dapat angka ini, sisanya untung toko.</span></div>
+                  <div><label class="form-label">Harga jual minimum (Rp)</label><input type="number" id="vdMinPrice" class="form-input" min="0" placeholder="0 = bebas"></div>
+                </div>
+              </div>
+              <div style="margin-top:0.75rem;"><label class="form-label">Catatan</label><input type="text" id="vdNotes" class="form-input"></div>
+              <div style="margin-top:0.75rem;"><label class="form-label">Status</label>
+                <select id="vdStatus" class="form-input"><option value="ACTIVE">Aktif</option><option value="INACTIVE">Nonaktif (tidak muncul di pilihan vendor)</option></select></div>
+              <div id="vdAlert" style="display:none; margin-top:0.75rem; color:#B91C1C; font-size:0.82rem;"></div>
+            </div>
+            <div style="padding:1rem 1.25rem; border-top:1px solid var(--border); display:flex; justify-content:flex-end; gap:0.5rem; background:#F8FAFC;">
+              <button class="btn btn-secondary" onclick="closeVendorModal()">Batal</button>
+              <button class="btn btn-primary" id="vdSaveBtn" onclick="submitVendor()"><i class="fa-solid fa-floppy-disk"></i> Simpan Vendor</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 4: Keamanan Akun (Ganti / Reset Password) -->
+        <div class="admin-card">
+          <div class="admin-card-header">
+            <h3 style="font-size: 1.05rem; margin: 0; color: var(--primary);">
+              <i class="fa-solid fa-key"></i> Keamanan Akun: Ganti / Reset Password
+            </h3>
+          </div>
+          <div style="padding: 1.25rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem;">
+            <div>
+              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Akun:</label>
+              <select id="pwTargetUser" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
+                <option value="">Akun saya sendiri</option>
+              </select>
+            </div>
+            <div id="pwOldWrap">
+              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Password Lama:</label>
+              <input type="password" id="pwOld" autocomplete="current-password" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
+            </div>
+            <div>
+              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Password Baru (min. 10 karakter, huruf + angka):</label>
+              <input type="password" id="pwNew" autocomplete="new-password" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
+            </div>
+            <div>
+              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Ulangi Password Baru:</label>
+              <input type="password" id="pwNew2" autocomplete="new-password" class="form-control" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px;">
+            </div>
+          </div>
+          <div style="padding: 0 1.25rem 1.25rem; display: flex; justify-content: flex-end;">
+            <button onclick="submitChangePassword()" id="changePwBtn" class="btn btn-primary" style="padding: 0.65rem 1.5rem;">
+              <i class="fa-solid fa-lock"></i> Simpan Password
+            </button>
+          </div>
+        </div>
       </div>
     </main>
   </div>

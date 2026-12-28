@@ -139,54 +139,38 @@
         </div>
       </header>
 
-      <!-- Metrics Row -->
+      <!-- Metrics Row: 3 angka sederhana sesuai filter bulan -->
       <div class="exp-metrics-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
-        <div class="exp-metric-card" style="border-left: 4px solid #7E22CE;">
-          <div class="exp-metric-icon" style="background: #F3E8FF; color: #7E22CE;">
-            <i class="fa-solid fa-receipt"></i>
-          </div>
+        <div class="exp-metric-card" style="border-left: 4px solid #475569;">
+          <div class="exp-metric-icon" style="background: #F1F5F9; color: #475569;"><i class="fa-solid fa-money-bill-wave"></i></div>
           <div>
-            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Total Transaksi Beban</div>
-            <div style="font-size: 1.4rem; font-weight: 800; color: #7E22CE;" id="metricExpCount">0</div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">Transaksi tercatat</div>
+            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Total Uang Keluar</div>
+            <div style="font-size: 1.4rem; font-weight: 800; color: #475569;" id="metricExpAll">Rp 0</div>
+            <div style="font-size: 0.72rem; color: var(--text-muted);" id="metricExpPeriod">-</div>
           </div>
         </div>
         <div class="exp-metric-card" style="border-left: 4px solid #DC2626;">
-          <div class="exp-metric-icon" style="background: #FEE2E2; color: #DC2626;">
-            <i class="fa-solid fa-wallet"></i>
-          </div>
+          <div class="exp-metric-icon" style="background: #FEE2E2; color: #DC2626;"><i class="fa-solid fa-wallet"></i></div>
           <div>
-            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Total Beban Operasional</div>
+            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Biaya Usaha</div>
             <div style="font-size: 1.4rem; font-weight: 800; color: #DC2626;" id="metricExpTotal">Rp 0</div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">Pengurang laba kotor</div>
+            <div style="font-size: 0.72rem; color: var(--text-muted);" id="metricExpTotalSub">Bensin, ongkir, packing, gaji part-time, dll. Mengurangi laba bulan ini.</div>
           </div>
         </div>
-        <div class="exp-metric-card" style="border-left: 4px solid #D97706;">
-          <div class="exp-metric-icon" style="background: #FEF3C7; color: #D97706;">
-            <i class="fa-solid fa-calculator"></i>
-          </div>
+        <div class="exp-metric-card" id="metricNonRoutineCard" style="border-left: 4px solid #D97706;">
+          <div class="exp-metric-icon" style="background: #FEF3C7; color: #D97706;"><i class="fa-solid fa-box-archive"></i></div>
           <div>
-            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Rata-Rata per Transaksi</div>
-            <div style="font-size: 1.4rem; font-weight: 800; color: #B45309;" id="metricExpAvg">Rp 0</div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">Rerata biaya per nota</div>
-          </div>
-        </div>
-        <div class="exp-metric-card" style="border-left: 4px solid #2563EB;">
-          <div class="exp-metric-icon" style="background: #EFF6FF; color: #2563EB;">
-            <i class="fa-solid fa-calendar-check"></i>
-          </div>
-          <div>
-            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Periode Filter</div>
-            <div style="font-size: 1.15rem; font-weight: 800; color: #1E40AF;" id="metricExpPeriod">Bulan Ini</div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">Status buku berjalan</div>
+            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Belanja Aset & Lainnya</div>
+            <div style="font-size: 1.4rem; font-weight: 800; color: #D97706;" id="metricExpNonRoutine">Rp 0</div>
+            <div style="font-size: 0.72rem; color: var(--text-muted);" id="metricExpNonRoutineSub">Uang keluar, tapi tidak dihitung sebagai biaya bulanan.</div>
           </div>
         </div>
       </div>
 
       <div id="expAlertBox" style="display:none;" class="alert-box"></div>
 
-      <!-- Accounting Rule Notice Banner -->
-      <div style="background: #FFFBEB; border: 1px solid #FDE68A; padding: 0.9rem 1.25rem; border-radius: 10px; margin-bottom: 1.5rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+      <!-- Accounting Rule Notice Banner (disembunyikan: sudah dijelaskan di panduan form) -->
+      <div style="display:none; background: #FFFBEB; border: 1px solid #FDE68A; padding: 0.9rem 1.25rem; border-radius: 10px; margin-bottom: 1.5rem; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
         <div style="display: flex; align-items: center; gap: 0.85rem;">
           <i class="fa-solid fa-circle-info" style="color: #D97706; font-size: 1.3rem;"></i>
           <div>
@@ -210,7 +194,7 @@
       <div class="admin-card" style="margin-bottom: 1.5rem;">
         <div class="admin-card-header" style="display: flex; justify-content: space-between; align-items: center;">
           <div>
-            <h3 style="margin: 0; font-size: 1.15rem; color: var(--primary);"><i class="fa-solid fa-circle-plus"></i> Form Catat Pengeluaran Operasional Baru</h3>
+            <h3 style="margin: 0; font-size: 1.15rem; color: var(--primary);"><i class="fa-solid fa-circle-plus"></i> Catat Pengeluaran Baru</h3>
             <p style="font-size: 0.82rem; color: var(--text-muted); margin: 0.2rem 0 0 0;">Catat beban operasional harian secara akurat untuk pembukuan laba rugi.</p>
           </div>
           <button type="button" onclick="resetExpenseForm()" class="btn btn-outline" style="font-size: 0.8rem; padding: 0.4rem 0.8rem;">
@@ -219,14 +203,20 @@
         </div>
 
         <form id="expenseForm" onsubmit="event.preventDefault(); submitCreateExpense();" style="padding: 1.25rem;">
+          <div class="form-guide"><i class="fa-solid fa-lightbulb"></i><div>
+            <b>Biaya rutin</b> (ongkir, bensin, sewa lapak, part-time, packing) mengurangi laba bulan itu.
+            <b>Bukan biaya rutin</b> (beli aset, kerugian luar biasa, selisih kecil) tetap mengurangi uang di rekening tapi tidak mengurangi laba bulanan.
+            Beli stok sepatu → menu <a href="purchases.html">Pembelian Stok</a>.
+          </div></div>
           <!-- Row 1: Kategori, Tanggal, Nominal -->
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin-bottom: 1rem;">
             <div>
               <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem; color: var(--text-main);">Kategori Pengeluaran: *</label>
               <select id="expCategory" class="form-input" required onchange="checkForbiddenCategory()" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: white; font-size: 0.88rem;">
-                <option value="">— Pilih Kategori Beban —</option>
+                <option value="">— Pilih kategori —</option>
+                <optgroup label="Biaya rutin (mengurangi laba bulanan)">
                 <option value="PACKING">📦 Packing &amp; Kemasan</option>
-                <option value="TRANSPORT">🚗 Transport &amp; Ongkir Ekspedisi</option>
+                <option value="TRANSPORTASI">🚗 Transport, bensin &amp; ongkir</option>
                 <option value="SEWA">🏢 Sewa Tempat / Gudang</option>
                 <option value="LISTRIK">⚡ Listrik &amp; Air</option>
                 <option value="INTERNET">🌐 Internet &amp; Telepon</option>
@@ -234,7 +224,13 @@
                 <option value="MARKETING">📢 Marketing &amp; Iklan Promosi</option>
                 <option value="ALAT_TULIS">📝 Alat Tulis &amp; Supplies Kantor</option>
                 <option value="MAINTENANCE">🔧 Perawatan &amp; Perbaikan</option>
+                <option value="ADMINISTRASI">📝 Administrasi (keamanan, kebersihan, biaya merchant)</option>
                 <option value="LAIN_LAIN">📌 Beban Operasional Lainnya</option>
+                </optgroup>
+                <optgroup label="Bukan biaya rutin (tidak mengurangi laba bulanan)">
+                  <option value="ASET">🧰 Aset / belanja non-rutin (perlengkapan, banner, konten promosi)</option>
+                  <option value="MODAL">🏦 Lainnya / beban ke modal (kerugian luar biasa, pajak bunga, selisih kecil)</option>
+                </optgroup>
               </select>
             </div>
             <div>
@@ -259,20 +255,44 @@
               <input type="text" id="expActivity" required class="form-input" placeholder="Contoh: Beli lakban &amp; kardus 50 pcs" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.88rem;">
             </div>
             <div>
-              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem; color: var(--text-main);">Metode Pembayaran (Sumber Kas): *</label>
-              <select id="expPaymentMethod" required class="form-input" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: white; font-size: 0.88rem;">
-                <option value="CASH">💵 Tunai (Cash Toko)</option>
-                <option value="TRANSFER_BCA">💳 Transfer BCA</option>
-                <option value="TRANSFER_BRI">💳 Transfer BRI</option>
-                <option value="TRANSFER_MANDIRI">💳 Transfer Mandiri</option>
-                <option value="QRIS">📱 QRIS Toko</option>
-                <option value="DEBIT">💳 Kartu Debit</option>
+              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem; color: var(--text-main);">Dibayar dari: *</label>
+              <select id="expPaymentMethod" required class="form-input" onchange="onExpPayMethodChange()" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: white; font-size: 0.88rem;">
+                <optgroup label="Uang perusahaan">
+                  <option value="TRANSFER">🏦 Rekening CrocsCircle (transfer / QRIS)</option>
+                  <option value="CASH">💵 Tunai / uang jualan</option>
+                </optgroup>
+                <optgroup label="Uang pribadi dulu (talangan, nanti diganti perusahaan)">
+                  <option value="TALANGAN_OWNER_1">👤 Uang pribadi Hafiz</option>
+                  <option value="TALANGAN_OWNER_2">👤 Uang pribadi Harits</option>
+                  <option value="TALANGAN_STAFF">👥 Uang pribadi admin / pegawai</option>
+                </optgroup>
               </select>
+              <div id="expTalanganBox" style="display:none; margin-top:0.5rem;">
+                <input type="text" id="expTalanganPerson" class="form-input" placeholder="Nama admin / pegawai yang membayar" style="display:none; width:100%; margin-bottom:0.4rem;">
+                <span class="form-hint" style="color:#92400E;">Biaya tetap dihitung bulan ini, tapi saldo rekening <b>belum berkurang</b>. Sistem mencatat "perusahaan masih harus mengganti" sampai ditransfer balik (Laporan Keuangan → Tutup Buku → <b>Ganti talangan</b>).</span>
+              </div>
             </div>
             <div>
-              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem; color: var(--text-main);">Dibayar Oleh (Penanggung Dana):</label>
-              <input type="text" id="expPaidBy" class="form-input" placeholder="Contoh: Cash Hafiz / Kasir Toko" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.88rem;">
+              <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem; color: var(--text-main);">Siapa yang membayar:</label>
+              <input type="text" id="expPaidBy" list="expPaidByList" class="form-input" placeholder="Pilih atau ketik siapa yang membayar" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.88rem;">
+              <datalist id="expPaidByList">
+                <option value="Langsung Rekening CrocsCircle">
+                <option value="Uang jualan (dipotong sebelum setor)">
+                <option value="Cash CrocsCircle">
+                <option value="Cash Hafiz">
+                <option value="Cash Harits">
+              </datalist>
+              <span class="form-hint">Pakai uang pribadi dulu? Pilih <b>"Uang pribadi …"</b> di kolom Dibayar dari, supaya tercatat sebagai talangan yang nanti diganti.</span>
             </div>
+          </div>
+
+          <!-- Dana Darurat (khusus owner) -->
+          <div id="expEmergencyBox" style="display:none; margin-bottom: 1.25rem; padding: 0.85rem 1rem; border: 1px dashed #F59E0B; background: #FFFBEB; border-radius: 8px;">
+            <label style="display:flex; gap:0.6rem; align-items:flex-start; cursor:pointer; font-size:0.88rem;">
+              <input type="checkbox" id="expUseEmergency" style="margin-top:0.2rem; width:auto;">
+              <span><strong>Dibayar pakai Dana Darurat</strong> — centang kalau uangnya diambil dari kantong Dana Darurat (mis. kerugian/kejadian tak terduga).<br>
+              <span class="form-hint">Saldo Dana Darurat sekarang: <strong id="expEmergencyBal">-</strong>. Pengeluaran tetap tercatat 1 kali; saldo Dana Darurat ikut berkurang sebesar nominal ini. Jangan lupa pindahkan uangnya dari kantong Dana Darurat ke rekening utama (atau bayar langsung dari kantong itu).</span></span>
+            </label>
           </div>
 
           <!-- Row 3: Deskripsi & Catatan Tambahan -->
@@ -290,7 +310,7 @@
           <div style="display: flex; justify-content: flex-end; gap: 1rem; border-top: 1px solid var(--border); padding-top: 1rem;">
             <button type="button" onclick="resetExpenseForm()" class="btn btn-outline">Batal</button>
             <button type="submit" class="btn btn-primary" id="createExpenseBtn" style="padding: 0.75rem 1.75rem; font-size: 0.95rem; font-weight: 700;">
-              <i class="fa-solid fa-floppy-disk"></i> Simpan Pengeluaran Operasional
+              <i class="fa-solid fa-floppy-disk"></i> Simpan Pengeluaran
             </button>
           </div>
         </form>
@@ -337,7 +357,8 @@
               <select id="filterExpCategory" class="form-input" style="padding: 0.55rem 0.75rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 6px; background: white;" onchange="loadExpenseList()">
                 <option value="">Semua Kategori</option>
                 <option value="PACKING">Packing &amp; Kemasan</option>
-                <option value="TRANSPORT">Transport &amp; Ongkir</option>
+                <option value="TRANSPORTASI">Transport &amp; Ongkir</option>
+                <option value="ADMINISTRASI">Administrasi</option>
                 <option value="SEWA">Sewa Tempat</option>
                 <option value="LISTRIK">Listrik &amp; Air</option>
                 <option value="INTERNET">Internet</option>
@@ -346,6 +367,8 @@
                 <option value="ALAT_TULIS">Alat Tulis</option>
                 <option value="MAINTENANCE">Perawatan</option>
                 <option value="LAIN_LAIN">Lain-lain</option>
+                <option value="ASET">Aset / non-rutin</option>
+                <option value="MODAL">Lainnya / beban ke modal</option>
               </select>
             </div>
             <button onclick="resetExpenseFilters()" class="btn btn-outline" style="padding: 0.55rem 0.85rem; font-size: 0.82rem;" title="Reset Filter">
@@ -357,7 +380,7 @@
           <div id="expTotalRow" style="display:none; background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 8px; padding: 0.75rem 1.25rem; margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem;">
             <div style="color: #065F46; font-weight: 600; display: flex; align-items: center; gap: 0.5rem;">
               <i class="fa-solid fa-coins" style="color: #059669;"></i>
-              <span>Total Beban Operasional Terfilter:</span>
+              <span id="expTotalLabel">Total semua pengeluaran (sesuai filter):</span>
             </div>
             <div id="expTotalAmount" style="font-size: 1.15rem; font-weight: 800; color: #047857;">Rp 0</div>
           </div>

@@ -74,7 +74,7 @@
         <div>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
             <h1 style="margin: 0; font-size: 1.35rem; font-weight: 800; color: var(--primary);">Manajemen Produk & Persediaan</h1>
-            <span style="display: inline-flex; align-items: center; gap: 0.4rem; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.75rem; font-weight: 700;">
+            <span style="display: none; align-items: center; gap: 0.4rem; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.75rem; font-weight: 700;">
               <i class="fa-solid fa-box-archive" style="color: var(--accent);"></i> Real-Time Inventory
             </span>
           </div>
@@ -192,12 +192,12 @@
             <div class="kpi-sub">Fisik - Reserved</div>
           </div>
           <div class="kpi-card" style="border-left: 4px solid var(--primary);">
-            <div class="kpi-label">Stok Milik Sendiri (OWNED)</div>
+            <div class="kpi-label">Stok Milik Toko</div>
             <div class="kpi-value" id="invTotalOwned" style="font-size: 1.4rem; color: var(--primary);">0</div>
-            <div class="kpi-sub">Persediaan FIFO CrocsCircle</div>
+            <div class="kpi-sub">Sudah kita beli (modal kita)</div>
           </div>
           <div class="kpi-card" style="border-left: 4px solid #8B5CF6;">
-            <div class="kpi-label">Stok Titip Jual (VENDOR)</div>
+            <div class="kpi-label">Stok Titipan Vendor</div>
             <div class="kpi-value" id="invTotalConsignment" style="font-size: 1.4rem; color: #7C3AED;">0</div>
             <div class="kpi-sub">Barang titipan partner/vendor</div>
           </div>
@@ -208,7 +208,7 @@
           <div style="display: flex; gap: 0.75rem; flex: 1; max-width: 700px;">
             <div style="position: relative; flex: 1;">
               <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: #94A3B8;"></i>
-              <input type="text" id="invSearchInput" placeholder="Cari SKU, varian, ukuran, warna..." style="width: 100%; padding: 0.6rem 1rem 0.6rem 2.5rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 0.88rem;" oninput="debounceInventorySearch()">
+              <input type="text" id="invSearchInput" placeholder="Cari SKU, varian, ukuran, warna, vendor..." style="width: 100%; padding: 0.6rem 1rem 0.6rem 2.5rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 0.88rem;" oninput="debounceInventorySearch()">
             </div>
             <select id="invStatusFilter" style="padding: 0.6rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 0.88rem; background: white;" onchange="loadInventory()">
               <option value="ALL">Semua Status Stok</option>
@@ -232,12 +232,12 @@
                   <th>Produk & Warna</th>
                   <th style="text-align: center;">Ukuran</th>
                   <th style="text-align: right;">Harga Jual</th>
-                  <th style="text-align: right;" class="owner-cost-col">Modal FIFO</th>
-                  <th style="text-align: center; background: rgba(23, 59, 53, 0.05);">Stok Sendiri (OWNED)<br><span style="font-size: 0.7rem; font-weight: normal;">Fisik | Booking | Siap</span></th>
-                  <th style="text-align: center; background: rgba(139, 92, 246, 0.05);">Titip Jual (VENDOR)<br><span style="font-size: 0.7rem; font-weight: normal;">Fisik | Booking | Siap</span></th>
+                  <th style="text-align: right;" class="owner-cost-col">Modal per Pasang</th>
+                  <th style="text-align: center; background: rgba(23, 59, 53, 0.05);">Stok Milik Toko<br><span style="font-size: 0.7rem; font-weight: normal;">Fisik | Booking | Siap</span></th>
+                  <th style="text-align: center; background: rgba(139, 92, 246, 0.05);">Titipan Vendor<br><span style="font-size: 0.7rem; font-weight: normal;">Fisik | Booking | Siap</span></th>
                   <th style="text-align: right;">Total Siap Jual</th>
                   <th style="text-align: center;">Status</th>
-                  <th style="text-align: center;">Batch FIFO</th>
+                  <th style="text-align: center;">Asal Stok & Koreksi</th>
                 </tr>
               </thead>
               <tbody id="inventoryTableBody">
@@ -247,6 +247,42 @@
           </div>
         </div>
       </section>
+
+      <!-- Modal: Koreksi Stok / Stock Opname -->
+      <div id="adjustStockModal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+        <div style="background:white; border-radius:12px; width:100%; max-width:520px; max-height:92vh; overflow-y:auto;">
+          <div style="padding:1rem 1.25rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+            <h3 style="margin:0; font-size:1.05rem;"><i class="fa-solid fa-clipboard-check" style="color:var(--primary);"></i> Koreksi Stok (Stock Opname)</h3>
+            <button onclick="closeAdjustStockModal()" style="border:none; background:none; font-size:1.3rem; cursor:pointer;">&times;</button>
+          </div>
+          <div style="padding:1.25rem;">
+            <div id="adjItemInfo" class="form-guide" style="display:block; margin-bottom:1rem; font-size:0.82rem;"></div>
+            <div><label class="form-label">Stok yang dikoreksi</label>
+              <select id="adjCategory" class="form-input" onchange="refreshAdjustPreview()"></select></div>
+            <div class="form-row" style="margin-top:0.75rem;">
+              <div><label class="form-label">Jumlah fisik hasil hitung *</label><input type="number" id="adjCounted" class="form-input" min="0" oninput="refreshAdjustPreview()" placeholder="Hitung barangnya di rak"></div>
+              <div><label class="form-label">Alasan *</label>
+                <select id="adjReason" class="form-input" onchange="refreshAdjustPreview()">
+                  <option value="Selisih stock opname">Selisih hitung (stock opname)</option>
+                  <option value="Barang hilang">Barang hilang</option>
+                  <option value="Barang rusak / cacat, tidak bisa dijual">Rusak / cacat</option>
+                  <option value="Dipakai sendiri / hadiah / endorse">Dipakai sendiri / hadiah / endorse</option>
+                  <option value="Ditemukan barang lebih">Ditemukan barang lebih</option>
+                </select></div>
+            </div>
+            <div id="adjCostWrap" style="display:none; margin-top:0.75rem;"><label class="form-label">Modal per pasang untuk barang yang ditemukan (Rp)</label>
+              <input type="number" id="adjUnitCost" class="form-input" min="0" placeholder="Kosongkan = pakai modal pembelian terakhir">
+              <span class="form-hint">Hanya dipakai kalau jumlah fisik lebih banyak dari sistem.</span></div>
+            <div style="margin-top:0.75rem;"><label class="form-label">Keterangan tambahan</label><input type="text" id="adjNote" class="form-input" placeholder="mis. ditemukan di kardus gudang"></div>
+            <div id="adjPreview" style="margin-top:1rem; padding:0.75rem; border-radius:8px; background:#F8FAFC; font-size:0.85rem;"></div>
+            <div id="adjAlert" style="display:none; margin-top:0.75rem; color:#B91C1C; font-size:0.82rem;"></div>
+          </div>
+          <div style="padding:1rem 1.25rem; border-top:1px solid var(--border); display:flex; justify-content:flex-end; gap:0.5rem; background:#F8FAFC;">
+            <button class="btn btn-secondary" onclick="closeAdjustStockModal()">Batal</button>
+            <button class="btn btn-primary" id="adjSaveBtn" onclick="submitAdjustStock()"><i class="fa-solid fa-check"></i> Simpan Koreksi</button>
+          </div>
+        </div>
+      </div>
 
       <!-- =================================================================== -->
       <!-- TAB 3: PENERIMAAN TITIP JUAL (KONSINYASI VENDOR) -->
@@ -356,6 +392,21 @@
                       <i class="fa-solid fa-rotate-left"></i> Reset ke Nilai Default Partner
                     </button>
                   </div>
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 0.75rem;">
+                    <div>
+                      <label style="font-size: 0.76rem; font-weight: 600; color: #166534; display: block; margin-bottom: 0.2rem;">Model Kesepakatan Batch Ini:</label>
+                      <select id="stockInTermsMode" onchange="calculateTitipJualPreview(true)" style="width: 100%; padding: 0.55rem; border: 1px solid #86EFAC; border-radius: 6px; font-size: 0.85rem;">
+                        <option value="VENDOR">Ikut syarat master vendor</option>
+                        <option value="SHARE">Hak vendor tetap per pasang (toko dapat sisa)</option>
+                        <option value="FEE_FIXED">Komisi toko Rp per pasang (vendor dapat sisa)</option>
+                        <option value="FEE_PERCENT">Komisi toko % dari harga jual</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size: 0.76rem; font-weight: 600; color: #166534; display: block; margin-bottom: 0.2rem;">Harga Jual Minimum tanpa Izin Owner (Rp, opsional):</label>
+                      <input type="number" id="stockInMinPrice" min="0" step="1000" placeholder="Kosongkan bila tidak ada" style="width: 100%; padding: 0.55rem; border: 1px solid #86EFAC; border-radius: 6px; font-size: 0.85rem;">
+                    </div>
+                  </div>
                   <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                     <div>
                       <label style="font-size: 0.76rem; font-weight: 600; color: #6B21A8; display: block; margin-bottom: 0.2rem;">
@@ -366,7 +417,7 @@
                     </div>
                     <div>
                       <label style="font-size: 0.76rem; font-weight: 600; color: #166534; display: block; margin-bottom: 0.2rem;">
-                        Insentif / Laba Toko per Pasang (Rp):
+                        Insentif / Laba Toko per Pasang (Rp, atau % bila model komisi %):
                       </label>
                       <input type="number" id="customCrocsIncentiveInput" placeholder="Contoh: 10000" oninput="onCustomCrocsIncentiveChange()" style="width: 100%; padding: 0.55rem; border: 1px solid #86EFAC; border-radius: 6px; font-weight: 700; color: #16A34A; background: #F0FDF4; font-size: 0.9rem;">
                       <span style="font-size: 0.68rem; color: #15803D; margin-top: 0.2rem; display: block;">Keuntungan bersih toko per pasang saat laku terjual.</span>
@@ -401,8 +452,8 @@
             <input type="text" id="movSearchInput" placeholder="Filter SKU..." style="flex: 1; padding: 0.6rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 0.88rem;" oninput="debounceMovementSearch()">
             <select id="movCategoryFilter" style="padding: 0.6rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 0.88rem; background: white;" onchange="loadStockMovements()">
               <option value="ALL">Semua Kepemilikan</option>
-              <option value="OWNED">Stok Sendiri (OWNED)</option>
-              <option value="CONSIGNMENT">Titip Jual (VENDOR)</option>
+              <option value="OWNED">Stok milik toko</option>
+              <option value="CONSIGNMENT">Titipan vendor</option>
             </select>
             <select id="movTypeFilter" style="padding: 0.6rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 0.88rem; background: white;" onchange="loadStockMovements()">
               <option value="ALL">Semua Aktivitas</option>
@@ -570,7 +621,7 @@
               </div>
               <div>
                 <label style="font-weight: 600; font-size: 0.82rem; display: block; margin-bottom: 0.25rem;">Harga Jual Katalog (Rp) *</label>
-                <input type="number" id="initVarPrice" min="0" placeholder="Contoh: 1099000" style="width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;" oninput="updateInitialVariantPreview()">
+                <input type="number" id="initVarPrice" min="0" placeholder="Otomatis = harga jual produk" style="width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;" oninput="updateInitialVariantPreview()">
               </div>
             </div>
 
@@ -578,8 +629,9 @@
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
                 <label style="font-weight: 600; font-size: 0.82rem; margin: 0;">Pilih Ukuran yang Tersedia (Klik untuk Memilih):</label>
                 <div style="display: flex; gap: 0.35rem;">
-                  <button type="button" onclick="selectBatchSizes('POPULAR', 'init')" style="background: white; border: 1px solid #A7F3D0; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Pilih M6-M10 (Laku)</button>
-                  <button type="button" onclick="selectBatchSizes('ALL_M', 'init')" style="background: white; border: 1px solid #A7F3D0; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Semua M</button>
+                  <button type="button" onclick="selectBatchSizes('POPULAR', 'init')" style="background: white; border: 1px solid #A7F3D0; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Dewasa laris (M4–M9)</button>
+                  <button type="button" onclick="selectBatchSizes('ALL_M', 'init')" style="background: white; border: 1px solid #A7F3D0; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Semua dewasa</button>
+                  <button type="button" onclick="selectBatchSizes('KIDS', 'init')" style="background: white; border: 1px solid #A7F3D0; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Anak (C/J)</button>
                   <button type="button" onclick="selectBatchSizes('CLEAR', 'init')" style="background: white; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: #64748B;">Reset</button>
                 </div>
               </div>
@@ -591,7 +643,7 @@
             </div>
 
             <div class="owner-cost-col" style="margin-bottom: 0.75rem;">
-              <label style="font-weight: 600; font-size: 0.82rem; display: block; margin-bottom: 0.25rem;">Reference HPP (Rp) (Opsional)</label>
+              <label style="font-weight: 600; font-size: 0.82rem; display: block; margin-bottom: 0.25rem;">Perkiraan modal per pasang (Rp) <span style="font-weight:400;color:var(--text-muted);">— opsional, modal asli diambil dari faktur pembelian</span></label>
               <input type="number" id="initVarRefHpp" min="0" placeholder="Estimasi modal perolehan (Rp)" style="width: 100%; padding: 0.55rem; border: 1px solid var(--border); border-radius: 6px;">
             </div>
 
@@ -644,7 +696,7 @@
           </div>
           <div>
             <label style="font-weight: 600; font-size: 0.85rem; display: block; margin-bottom: 0.35rem;">Harga Jual Katalog (Rp) *</label>
-            <input type="number" id="modalVarCatalogPrice" required min="0" placeholder="Contoh: 1099000" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;">
+            <input type="number" id="modalVarCatalogPrice" required min="0" placeholder="Otomatis = harga jual produk" style="width: 100%; padding: 0.65rem; border: 1px solid var(--border); border-radius: 6px; font-weight: 700;">
           </div>
         </div>
 
@@ -654,8 +706,9 @@
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
               <label style="font-weight: 600; font-size: 0.85rem; margin: 0;">Pilih Ukuran yang Dibuat (Multi-Select):</label>
               <div style="display: flex; gap: 0.35rem;">
-                <button type="button" onclick="selectBatchSizes('POPULAR', 'modal')" style="background: #F1F5F9; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">M6-M10 (Laku)</button>
-                <button type="button" onclick="selectBatchSizes('ALL_M', 'modal')" style="background: #F1F5F9; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Semua M</button>
+                <button type="button" onclick="selectBatchSizes('POPULAR', 'modal')" style="background: #F1F5F9; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Dewasa laris (M4–M9)</button>
+                <button type="button" onclick="selectBatchSizes('ALL_M', 'modal')" style="background: #F1F5F9; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Semua dewasa</button>
+                <button type="button" onclick="selectBatchSizes('KIDS', 'modal')" style="background: #F1F5F9; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: var(--primary); font-weight: 600;">Anak (C/J)</button>
                 <button type="button" onclick="selectBatchSizes('CLEAR', 'modal')" style="background: #F1F5F9; border: 1px solid #CBD5E1; padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; cursor: pointer; color: #64748B;">Reset</button>
               </div>
             </div>
@@ -759,27 +812,29 @@
   <!-- MODAL: BATCH FIFO DETAILS -->
   <!-- =================================================================== -->
   <div id="batchModal" class="modal-overlay" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10000; align-items: center; justify-content: center;">
-    <div style="background: white; border-radius: 12px; width: 100%; max-width: 600px; max-height: 90vh; overflow-y: auto; padding: 1.5rem; box-shadow: var(--shadow-lg);">
+    <div style="background: white; border-radius: 12px; width: 100%; max-width: 860px; max-height: 90vh; overflow-y: auto; padding: 1.5rem; box-shadow: var(--shadow-lg);">
       <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; margin-bottom: 1.25rem;">
         <div>
-          <h3 style="margin: 0; font-size: 1.15rem; color: var(--primary);"><i class="fa-solid fa-layer-group"></i> Antrean Batch FIFO Persediaan</h3>
+          <h3 style="margin: 0; font-size: 1.15rem; color: var(--primary);"><i class="fa-solid fa-layer-group"></i> Asal Stok & Modalnya</h3>
           <span id="batchModalSku" style="font-size: 0.8rem; color: var(--text-muted);">SKU: -</span>
         </div>
         <button onclick="closeBatchModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #94A3B8;">&times;</button>
       </div>
 
       <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 1rem;">
-        Daftar batch persediaan stok milik sendiri yang aktif. Saat terjadi penjualan, sistem secara otomatis mengambil unit dari batch paling atas (FIFO).
+        Daftar batch stok milik sendiri yang aktif, lengkap dengan vendor asal dan modalnya (modal tiap vendor bisa berbeda walau barangnya sama). Saat terjual, sistem otomatis mengambil batch paling atas (FIFO), kecuali kasir memilih batch/vendor tertentu karena tahu pasangan fisik yang dijual berasal dari vendor itu.
       </p>
 
       <div style="overflow-x: auto; border: 1px solid var(--border); border-radius: 8px;">
         <table class="admin-table">
           <thead>
             <tr>
-              <th>Batch ID</th>
-              <th>No. PO / Ref</th>
-              <th style="text-align: right;">Sisa Qty</th>
-              <th style="text-align: right;" class="owner-cost-col">Unit Cost</th>
+              <th style="text-align: center;">Urutan Terjual</th>
+              <th>Vendor / Batch</th>
+              <th>Tgl Masuk / Faktur</th>
+              <th style="text-align: right;">Sisa / Awal</th>
+              <th style="text-align: right;" class="owner-cost-col">HPP / Unit</th>
+              <th style="text-align: right;" class="owner-cost-col">Nilai Sisa</th>
             </tr>
           </thead>
           <tbody id="batchModalTableBody">
@@ -802,6 +857,7 @@
                 <th>Lot ID</th>
                 <th>Vendor</th>
                 <th style="text-align: right;">Sisa Qty</th>
+                <th>Syarat Kesepakatan</th>
                 <th style="text-align: center;">Status</th>
               </tr>
             </thead>

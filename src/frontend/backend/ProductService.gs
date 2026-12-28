@@ -29,7 +29,7 @@ const ProductService = (function() {
   function generateProductId(model, categoryId) {
     const now = new Date();
     const dateStr = Utilities.formatDate(now, "GMT+7", "yyyyMMdd");
-    const rand = Math.floor(100 + Math.random() * 900);
+    const rand = DatabaseHelper.randomSuffix(5);
     const prefix = (categoryId ? categoryId.substring(0, 3).toUpperCase() : "PRD");
     return `${prefix}-${dateStr}-${rand}`;
   }
@@ -38,7 +38,7 @@ const ProductService = (function() {
    * Helper: Generate Unique Variant ID
    */
   function generateVariantId(productId, size, color) {
-    const rand = Math.floor(1000 + Math.random() * 9000);
+    const rand = DatabaseHelper.randomSuffix(8);
     return `VAR-${rand}`;
   }
 
@@ -70,7 +70,7 @@ const ProductService = (function() {
         if (stk) {
           const phys = (Number(stk.owned_physical_stock) || 0) + (Number(stk.consignment_physical_stock) || 0);
           const res = (Number(stk.owned_reserved_stock) || 0) + (Number(stk.consignment_reserved_stock) || 0);
-          const avail = Number(stk.total_available_stock) || Math.max(0, phys - res);
+          const avail = Math.max(0, (Number(stk.owned_physical_stock) || 0) - (Number(stk.owned_reserved_stock) || 0)) + Math.max(0, (Number(stk.consignment_physical_stock) || 0) - (Number(stk.consignment_reserved_stock) || 0));
           totalPhysical += phys;
           totalReserved += res;
           totalAvailable += avail;
@@ -147,7 +147,7 @@ const ProductService = (function() {
 
       const totalPhys = ownedPhys + consPhys;
       const totalRes = ownedRes + consRes;
-      const totalAvail = Number(stk.total_available_stock) || (ownedAvail + consAvail);
+      const totalAvail = ownedAvail + consAvail;
 
       return {
         variant_id: v.variant_id,
@@ -255,8 +255,25 @@ const ProductService = (function() {
       const current = DatabaseHelper.getRowByPk("MASTER_PRODUK", "product_id", productId);
       if (!current) throw new Error("Produk dengan ID '" + productId + "' tidak ditemukan.");
 
-      // Hapus varian & stok terkait
+      // Tolak penghapusan bila produk masih punya stok atau riwayat transaksi (jejak audit wajib utuh)
       const variants = DatabaseHelper.getAllRows("VARIAN_PRODUK").filter(v => v.product_id === productId);
+      const variantIds = {};
+      variants.forEach(v => { variantIds[v.variant_id] = true; });
+      variants.forEach(v => {
+        const st = DatabaseHelper.getRowByPk("STOK", "variant_id", v.variant_id);
+        if (st && (DatabaseHelper.num(st.owned_physical_stock) !== 0 || DatabaseHelper.num(st.consignment_physical_stock) !== 0 ||
+                   DatabaseHelper.num(st.owned_reserved_stock) !== 0 || DatabaseHelper.num(st.consignment_reserved_stock) !== 0)) {
+          throw new Error("Produk tidak dapat dihapus: varian " + (v.sku || v.variant_id) + " masih memiliki stok. Gunakan Arsipkan (nonaktifkan) produk.");
+        }
+      });
+      const historyTables = ["MUTASI_STOK", "DETAIL_PENJUALAN", "DETAIL_PEMBELIAN", "PRE_ORDER", "BATCH_KONSINYASI"];
+      for (let t = 0; t < historyTables.length; t++) {
+        const hit = DatabaseHelper.getAllRows(historyTables[t], r => variantIds[r.variant_id]);
+        if (hit.length > 0) {
+          throw new Error("Produk tidak dapat dihapus karena sudah memiliki riwayat transaksi (" + historyTables[t] + "). Gunakan Arsipkan (nonaktifkan) produk agar laporan tetap utuh.");
+        }
+      }
+
       variants.forEach(v => {
         try { DatabaseHelper.deleteRowByPk("STOK", "variant_id", v.variant_id); } catch (e) {}
         try { DatabaseHelper.deleteRowByPk("VARIAN_PRODUK", "variant_id", v.variant_id); } catch (e) {}
@@ -400,6 +417,18 @@ const ProductService = (function() {
     const allBatches = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN");
     const allConsignmentLots = DatabaseHelper.getAllRows("BATCH_KONSINYASI");
     const allCategories = DatabaseHelper.getAllRows("KATEGORI");
+    // Asal batch: faktur pembelian -> vendor & tanggal masuk (agar terlihat modal tiap vendor di antrean FIFO)
+    const purchaseMap = {};
+    DatabaseHelper.getAllRows("PEMBELIAN_STOK").forEach(p => { purchaseMap[p.purchase_id] = p; });
+    const vendorNameMap = {};
+    DatabaseHelper.getAllRows("VENDORS").forEach(vd => { vendorNameMap[vd.vendor_id] = vd.vendor_name; });
+    const batchOrder = {};
+    allBatches.forEach((b, i) => { batchOrder[b.purchase_detail_id] = (b._rowIndex || i); });
+    const toIsoDate = d => {
+      if (!d) return "";
+      const dt = d instanceof Date ? d : new Date(d);
+      return isNaN(dt.getTime()) ? String(d) : Utilities.formatDate(dt, "GMT+7", "yyyy-MM-dd");
+    };
 
     const categoryMap = {};
     allCategories.forEach(c => { categoryMap[c.category_id] = c.category_name; });
@@ -418,7 +447,7 @@ const ProductService = (function() {
 
       const totalPhys = ownedPhys + consPhys;
       const totalRes = ownedRes + consRes;
-      const totalAvail = Number(stk.total_available_stock) || (ownedAvail + consAvail);
+      const totalAvail = ownedAvail + consAvail;
       const minStock = Number(stk.minimum_stock) || 2;
 
       // Status Stok
@@ -430,16 +459,44 @@ const ProductService = (function() {
       }
 
       // Rincian Batch FIFO untuk stok sendiri
+      // Urutan = urutan pemakaian FIFO (batch paling atas terpakai lebih dulu), sama dengan InventoryService.getActiveBatchesFIFO.
       const variantBatches = allBatches
         .filter(b => b.variant_id === v.variant_id && (Number(b.remaining_qty) || 0) > 0)
-        .map(b => ({
-          batch_id: b.purchase_detail_id,
-          purchase_id: b.purchase_id,
-          remaining_qty: Number(b.remaining_qty) || 0,
-          original_qty: Number(b.quantity) || 0,
-          // RBAC: Masking modal untuk Admin
-          unit_cost: isOwner ? (Number(b.unit_cost) || 0) : null
-        }));
+        .sort((a, b) => batchOrder[a.purchase_detail_id] - batchOrder[b.purchase_detail_id])
+        .map((b, i) => {
+          const pur = purchaseMap[b.purchase_id] || {};
+          const isAdj = String(b.purchase_id || "").indexOf("ADJ-") === 0;
+          const remQty = Number(b.remaining_qty) || 0;
+          return {
+            fifo_order: i + 1,
+            batch_id: b.purchase_detail_id,
+            purchase_id: b.purchase_id,
+            vendor_id: pur.vendor_id || "",
+            vendor_name: pur.vendor_id ? (vendorNameMap[pur.vendor_id] || pur.supplier_name || pur.vendor_id)
+              : (isAdj ? "Penyesuaian stok opname" : (pur.supplier_name || "-")),
+            purchase_date: toIsoDate(pur.purchase_date),
+            remaining_qty: remQty,
+            original_qty: Number(b.quantity) || 0,
+            // RBAC: Masking modal untuk Admin
+            base_unit_cost: isOwner ? (Number(b.base_unit_cost) || 0) : null,
+            vendor_incentive: isOwner ? (Number(b.vendor_incentive) || 0) : null,
+            shipping_cost_allocation: isOwner ? (Number(b.shipping_cost_allocation) || 0) : null,
+            unit_cost: isOwner ? (Number(b.unit_cost) || 0) : null,
+            remaining_value: isOwner ? InventoryService.batchRemainingCost(b) : null
+          };
+        });
+      // Ringkasan asal stok sendiri per vendor (mis. "IDN Crocs 1 · Dzaki 2")
+      const vendorSummary = {};
+      variantBatches.forEach(b => {
+        const k = b.vendor_name || "-";
+        vendorSummary[k] = (vendorSummary[k] || 0) + b.remaining_qty;
+      });
+      allConsignmentLots
+        .filter(l => l.variant_id === v.variant_id && (Number(l.remaining_qty) || 0) > 0)
+        .forEach(l => {
+          const k = (vendorNameMap[l.vendor_id] || l.vendor_id) + " (titip)";
+          vendorSummary[k] = (vendorSummary[k] || 0) + (Number(l.remaining_qty) || 0);
+        });
 
       return {
         variant_id: v.variant_id,
@@ -469,16 +526,29 @@ const ProductService = (function() {
           total_available: totalAvail
         },
         fifo_batches: variantBatches,
+        stock_sources: Object.keys(vendorSummary).map(k => ({ vendor_name: k, qty: vendorSummary[k] })),
         consignment_lots: allConsignmentLots
           .filter(l => l.variant_id === v.variant_id && (Number(l.remaining_qty) || 0) > 0)
           .map(l => ({
             consignment_lot_id: l.consignment_lot_id,
             vendor_id: l.vendor_id,
+            vendor_name: vendorNameMap[l.vendor_id] || l.vendor_id,
             remaining_qty: Number(l.remaining_qty) || 0,
             received_qty: Number(l.received_qty) || 0,
             received_date: l.received_date,
             reference_id: l.reference_id,
-            status: l.status
+            status: l.status,
+            // Syarat kesepakatan lot (hanya Owner yang melihat angka hak vendor)
+            vendor_share_unit: isOwner ? l.vendor_share_unit : null,
+            incentive_unit: isOwner ? l.incentive_unit : null,
+            fee_type: isOwner ? l.fee_type : null,
+            min_selling_price: isOwner ? l.min_selling_price : null,
+            effective_terms: isOwner ? (function() {
+              try {
+                const vnd = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", l.vendor_id) || { vendor_id: l.vendor_id };
+                return InventoryService.resolveEffectiveTerms(l, vnd);
+              } catch (e) { return { missing: true, message: e.message }; }
+            })() : null
           }))
       };
     });
@@ -490,7 +560,8 @@ const ProductService = (function() {
         (item.product_name && item.product_name.toLowerCase().includes(q)) ||
         (item.sku && item.sku.toLowerCase().includes(q)) ||
         (item.color && item.color.toLowerCase().includes(q)) ||
-        (item.size && item.size.toLowerCase().includes(q))
+        (item.size && item.size.toLowerCase().includes(q)) ||
+        (item.stock_sources || []).some(src => String(src.vendor_name).toLowerCase().includes(q))
       );
     }
 
@@ -510,132 +581,102 @@ const ProductService = (function() {
   // =========================================================================
 
   /**
-   * Mencatat Pembelian Stok Supplier (OWN_STOCK)
-   * Mendukung pencatatan header pembelian dan detail item bertahap.
+   * Mencatat Pembelian Stok Supplier (OWN_STOCK).
+   * Diteruskan ke InventoryService.createPurchaseInvoice agar total faktur = HPP yang dikapitalisasi
+   * (harga dasar + insentif + ongkir teralokasi), lalu bila langsung diterima → receivePurchaseShipment.
    */
   function createPurchaseOrder(purchaseData, items, createdBy) {
     return DatabaseHelper.withLock(30000, function() {
+      purchaseData = purchaseData || {};
       if (!items || !Array.isArray(items) || items.length === 0) {
         throw new Error("Daftar item pembelian tidak boleh kosong.");
       }
+      const normItems = items.map(it => ({
+        variant_id: it.variant_id,
+        quantity: it.quantity,
+        base_unit_cost: it.base_unit_cost !== undefined ? it.base_unit_cost : (it.unit_cost || 0),
+        vendor_incentive: it.vendor_incentive || 0
+      }));
 
-      const now = new Date();
-      const purchaseId = purchaseData.purchase_id || ("PUR-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss"));
-
-      let subtotal = 0;
-      items.forEach(it => {
-        const qty = parseInt(it.quantity, 10);
-        const cost = parseFloat(it.base_unit_cost || it.unit_cost) || 0;
-        if (isNaN(qty) || qty <= 0) throw new Error("Kuantitas item harus positif.");
-        subtotal += (qty * cost);
-      });
-
-      const shippingCost = parseFloat(purchaseData.shipping_cost) || 0;
-      const totalPurchase = subtotal + shippingCost;
-      const receivingStatus = purchaseData.receiving_status || "ORDERED"; // ORDERED, PARTIAL_RECEIVED, RECEIVED
-
-      const purchaseHeader = {
-        purchase_id: purchaseId,
-        purchase_date: purchaseData.purchase_date || now,
+      const invoice = InventoryService.createPurchaseInvoice({
+        purchase_id: purchaseData.purchase_id,
+        purchase_date: purchaseData.purchase_date,
         vendor_id: purchaseData.vendor_id || "",
         supplier_name: purchaseData.supplier_name || "Supplier Umum",
-        subtotal: subtotal,
-        shipping_cost: shippingCost,
-        total_purchase: totalPurchase,
-        payment_status: purchaseData.payment_status || "UNPAID",
-        receiving_status: receivingStatus,
+        shipping_cost: purchaseData.shipping_cost || 0,
         notes: purchaseData.notes || "",
+        idempotency_key: purchaseData.idempotency_key,
+        items: normItems,
         created_by: createdBy || "SYSTEM"
-      };
+      });
+      const purchaseId = invoice.purchase_id;
 
-      DatabaseHelper.insertRow("PEMBELIAN_STOK", purchaseHeader);
-
-      // Jika langsung diterima saat input (status RECEIVED), bentuk batch persediaan
-      if (receivingStatus === "RECEIVED") {
-        items.forEach(it => {
-          InventoryService.receiveOwnedStockBatch(
-            purchaseId,
-            it.variant_id,
-            it.quantity,
-            it.base_unit_cost || it.unit_cost,
-            it.vendor_incentive || 0,
-            "Penerimaan langsung PO " + purchaseId,
-            createdBy
-          );
+      let receivingStatus = "ORDERED";
+      const wantReceived = String(purchaseData.receiving_status || "").toUpperCase();
+      if (wantReceived === "RECEIVED" || wantReceived === "FULLY_RECEIVED") {
+        const rec = InventoryService.receivePurchaseShipment({
+          purchase_id: purchaseId,
+          idempotency_key: "RCV-" + purchaseId,
+          received_items: normItems.map(it => ({ variant_id: it.variant_id, quantity: it.quantity })),
+          notes: "Penerimaan langsung " + purchaseId,
+          created_by: createdBy || "SYSTEM"
         });
+        receivingStatus = rec.new_receiving_status || "FULLY_RECEIVED";
       }
 
-      DatabaseHelper.logActivity(createdBy || "SYSTEM", "CREATE_PURCHASE", "PURCHASE", purchaseId, "Buat PO Supplier " + purchaseId + " senilai " + totalPurchase);
+      // Pembelian yang ditandai LUNAS dicatat sebagai pembayaran riil (kas keluar) di buku besar
+      if (String(purchaseData.payment_status || "").toUpperCase() === "PAID" && DatabaseHelper.num(invoice.total_purchase) > 0) {
+        InventoryService.recordPurchasePayment({
+          purchase_id: purchaseId,
+          amount: invoice.total_purchase,
+          payment_date: purchaseData.purchase_date,
+          payment_method: purchaseData.payment_method || "TRANSFER_BCA",
+          idempotency_key: "PAY-" + purchaseId,
+          notes: "Pelunasan langsung saat input pembelian",
+          created_by: createdBy || "SYSTEM"
+        });
+      }
 
       return {
         success: true,
         purchase_id: purchaseId,
-        total_purchase: totalPurchase,
+        total_purchase: invoice.total_purchase,
         receiving_status: receivingStatus
       };
     });
   }
 
   /**
-   * Penerimaan Sebagian / Bertahap (Partial Receipt) untuk Pembelian Supplier
+   * Penerimaan Sebagian / Bertahap untuk Pembelian Supplier.
+   * Biaya per unit dikunci dari faktur (planned items) — tidak bisa diubah saat penerimaan.
    */
-  function receivePartialPurchase(purchaseId, receivedItems, notes, createdBy) {
+  function receivePartialPurchase(purchaseId, receivedItems, notes, createdBy, idempotencyKey) {
     return DatabaseHelper.withLock(30000, function() {
       if (!purchaseId) throw new Error("Purchase ID wajib diisi.");
-      const po = DatabaseHelper.getRowByPk("PEMBELIAN_STOK", "purchase_id", purchaseId);
-      if (!po) throw new Error("Purchase Order dengan ID '" + purchaseId + "' tidak ditemukan.");
-
-      if (po.receiving_status === "RECEIVED") {
-        throw new Error("PO '" + purchaseId + "' sudah berstatus RECEIVED penuh sebelumnya.");
-      }
-
       if (!receivedItems || !Array.isArray(receivedItems) || receivedItems.length === 0) {
         throw new Error("Daftar item yang diterima tidak boleh kosong.");
       }
-
-      const now = new Date();
-      const results = [];
-
-      receivedItems.forEach(it => {
-        const qty = parseInt(it.quantity, 10);
-        if (isNaN(qty) || qty <= 0) return;
-
-        const res = InventoryService.receiveOwnedStockBatch(
-          purchaseId,
-          it.variant_id,
-          qty,
-          it.base_unit_cost || it.unit_cost || 0,
-          it.vendor_incentive || 0,
-          notes || ("Penerimaan bertahap PO " + purchaseId),
-          createdBy
-        );
-        results.push(res);
+      const res = InventoryService.receivePurchaseShipment({
+        purchase_id: purchaseId,
+        idempotency_key: idempotencyKey || DatabaseHelper.newId("RCV"),
+        received_items: receivedItems.map(it => ({ variant_id: it.variant_id, quantity: it.quantity })),
+        notes: notes || ("Penerimaan bertahap " + purchaseId),
+        created_by: createdBy || "SYSTEM"
       });
-
-      // Update receiving_status pada header PO
-      const isComplete = receivedItems.every(it => it.is_last_delivery === true);
-      const newStatus = isComplete ? "RECEIVED" : "PARTIAL_RECEIVED";
-
-      DatabaseHelper.updateRowByPk("PEMBELIAN_STOK", "purchase_id", purchaseId, {
-        receiving_status: newStatus
-      });
-
-      DatabaseHelper.logActivity(createdBy || "SYSTEM", "RECEIVE_PURCHASE_PARTIAL", "PURCHASE", purchaseId, "Penerimaan stok PO " + purchaseId + " status: " + newStatus);
-
-      return {
+      return Object.assign({}, res, {
         success: true,
         purchase_id: purchaseId,
-        receiving_status: newStatus,
-        received_items: results
-      };
+        receiving_status: res.new_receiving_status,
+        received_items: res.batch_details || []
+      });
     });
   }
 
   /**
    * Penerimaan Stok Konsinyasi (VENDOR_CONSIGNMENT)
-   * Terhubung dengan vendor titip jual, menambah stok konsinyasi tanpa HPP CrocsCircle.
+   * @param {Object} [lotTerms] { vendor_share_unit, incentive_unit } — syarat khusus lot ini (opsional)
    */
-  function receiveConsignment(vendorId, variantId, quantity, notes, createdBy) {
+  function receiveConsignment(vendorId, variantId, quantity, notes, createdBy, lotTerms) {
     return DatabaseHelper.withLock(30000, function() {
       if (!vendorId) throw new Error("Vendor ID wajib dipilih.");
       if (!variantId) throw new Error("Varian produk wajib dipilih.");
@@ -646,7 +687,7 @@ const ProductService = (function() {
       const variant = DatabaseHelper.getRowByPk("VARIAN_PRODUK", "variant_id", variantId);
       if (!variant) throw new Error("Varian dengan ID '" + variantId + "' tidak ditemukan.");
 
-      const res = InventoryService.receiveConsignmentStock(vendorId, variantId, quantity, notes, createdBy);
+      const res = InventoryService.receiveConsignmentStock(vendorId, variantId, quantity, notes, createdBy, lotTerms);
 
       return {
         success: true,
@@ -729,9 +770,12 @@ const ProductService = (function() {
   }
 
   function getVendors() {
-    return DatabaseHelper.getAllRows("VENDORS", v => 
-      v.is_active === true || v.is_active === "true" || v.status === "ACTIVE" || v.status === "active" || v.is_active === undefined
-    );
+    // Vendor nonaktif (status INACTIVE dari Pengaturan → Vendor) tidak muncul di pilihan vendor
+    return DatabaseHelper.getAllRows("VENDORS", v => {
+      if (String(v.status || "").toUpperCase() === "INACTIVE") return false;
+      if (v.is_active === false || String(v.is_active).toUpperCase() === "FALSE") return false;
+      return true;
+    });
   }
 
   return {

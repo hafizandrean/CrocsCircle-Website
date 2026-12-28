@@ -23,6 +23,37 @@
       padding: 1.25rem;
       box-shadow: var(--shadow-sm);
     }
+    .ov-intro { display: flex; gap: 0.75rem; align-items: flex-start; background: #F0FDFA; border: 1px solid #99F6E4; color: #134E4A; border-radius: var(--radius-md); padding: 0.85rem 1rem; font-size: 0.82rem; line-height: 1.55; margin-bottom: 1.25rem; }
+    .ov-intro .fa-lightbulb { color: #0D9488; margin-top: 3px; }
+    .ov-step { display: grid; grid-template-columns: 38px 1fr; gap: 0.9rem; margin-bottom: 1.1rem; }
+    .ov-num { width: 34px; height: 34px; border-radius: 50%; background: var(--primary); color: white; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 0.95rem; position: relative; }
+    .ov-step:not(:last-child) .ov-num::after { content: ""; position: absolute; top: 38px; left: 16px; width: 2px; height: calc(100% + 1.1rem); background: #CBD5E1; }
+    .ov-step { position: relative; }
+    .ov-col { position: relative; }
+    .ov-title { font-size: 1rem; font-weight: 800; color: var(--primary); margin: 0.35rem 0 0.15rem; }
+    .ov-lead { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.7rem; line-height: 1.5; }
+    .ov-big { font-size: 1.6rem; font-weight: 800; }
+    .ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.75rem; }
+    .ov-box { background: white; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.85rem 1rem; box-shadow: var(--shadow-sm); }
+    .ov-box .lbl { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.02em; }
+    .ov-box .val { font-size: 1.2rem; font-weight: 800; margin-top: 0.15rem; }
+    .ov-box .sub { font-size: 0.72rem; color: var(--text-muted); margin-top: 0.15rem; line-height: 1.4; }
+    .ov-list { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .ov-list td { padding: 0.4rem 0.25rem; border-bottom: 1px dashed #E2E8F0; }
+    .ov-list td:last-child { text-align: right; font-weight: 700; white-space: nowrap; }
+    .ov-list.multi td:not(:first-child) { text-align: right; white-space: nowrap; }
+    .ov-list.multi td:last-child { font-weight: 600; }
+    .ov-list tr.total td { border-bottom: none; border-top: 1.5px solid var(--border); font-weight: 800; }
+    .ov-eq { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.85rem; }
+    .ov-eq .chip { background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; padding: 0.45rem 0.7rem; }
+    .ov-eq .chip b { display: block; font-size: 1rem; }
+    .ov-eq .op { color: #94A3B8; font-weight: 800; }
+    .ov-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; margin: 0.5rem 0 0.35rem; }
+    .ov-bar span { display: block; height: 100%; }
+    .ov-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.75rem; }
+    .ov-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+    .ov-tag { display: inline-block; font-size: 0.68rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
+    .ov-ok { background: #DCFCE7; color: #166534; } .ov-warn { background: #FEF3C7; color: #92400E; } .ov-bad { background: #FEE2E2; color: #991B1B; }
     .tab-container {
       display: flex;
       gap: 0;
@@ -100,6 +131,28 @@
       box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
       overflow: hidden;
     }
+
+    .ms-grid { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 2rem; align-items: start; }
+    @media (max-width: 900px) { .ms-grid { grid-template-columns: 1fr; } }
+    .ms-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    .ms-table td { padding: 0.42rem 0.5rem; border-bottom: 1px solid #EEF0F3; }
+    .ms-table td.v { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .ms-table tr.ms-strong td { font-weight: 800; background: #FFFBEB; }
+    .ms-table tr.ms-sub td:first-child { padding-left: 1.4rem; color: #666666; font-size: 0.78rem; }
+    .ms-pill { font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 999px; white-space: nowrap; }
+    .ms-pill.ok { background: #DCFCE7; color: #166534; }
+    .ms-pill.part { background: #FEF3C7; color: #92400E; }
+    .ms-pill.no { background: #FEE2E2; color: #991B1B; }
+    .ms-pill.est { background: #F3F4F6; color: #4B5563; }
+    .ms-bar { display: flex; gap: 2px; height: 28px; background: #ffffff; }
+    .ms-bar > div { height: 100%; min-width: 2px; cursor: default; }
+    .ms-bar > div:first-child { border-radius: 4px 0 0 4px; }
+    .ms-bar > div:last-child { border-radius: 0 4px 4px 0; }
+    .ms-bar > div:hover { outline: 2px solid #191919; outline-offset: 1px; }
+    .ms-legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.4rem 1rem; margin-top: 0.85rem; font-size: 0.78rem; color: #191919; }
+    .ms-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 0.4rem; vertical-align: -1px; }
+    .ms-legend .lv { color: #666666; font-variant-numeric: tabular-nums; }
+    .ms-tooltip { position: fixed; z-index: 50; background: #191919; color: #efefef; font-size: 0.75rem; padding: 0.4rem 0.6rem; border-radius: 6px; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -165,10 +218,10 @@
       <header class="admin-topbar">
         <div>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
-            <h1 style="margin: 0;">Laporan Keuangan & Rekonsiliasi</h1>
-            <span class="badge badge-success"><i class="fa-solid fa-lock"></i> OWNER ONLY</span>
+            <h1 style="margin: 0;">Laporan Keuangan</h1>
+            <span class="badge badge-success" style="display:none;"><i class="fa-solid fa-lock"></i> OWNER ONLY</span>
           </div>
-          <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem;">Ringkasan Laba Rugi, Arus Kas, Titip Jual & Tutup Buku Bulanan</p>
+          <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem;">Mulai dari tab <b>Ringkasan Mudah</b>. Tab lain untuk rincian.</p>
         </div>
 
         <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
@@ -196,7 +249,7 @@
           </div>
 
           <!-- Tombol Langsung Lihat Database Spreadsheet / Excel -->
-          <button type="button" onclick="openSpreadsheetModal()" class="btn" style="display: inline-flex; align-items: center; gap: 0.5rem; background: #0F766E; color: white; padding: 0.45rem 0.95rem; border-radius: var(--radius-md); font-size: 0.82rem; font-weight: 700; border: 1px solid #115E59; cursor: pointer; transition: all 0.2s ease; box-shadow: var(--shadow-sm);" title="Buka Spreadsheet Database / Unduh Excel">
+          <button type="button" onclick="openSpreadsheetModal()" class="btn" style="display: none; align-items: center; gap: 0.5rem; background: #0F766E; color: white; padding: 0.45rem 0.95rem; border-radius: var(--radius-md); font-size: 0.82rem; font-weight: 700; border: 1px solid #115E59; cursor: pointer; transition: all 0.2s ease; box-shadow: var(--shadow-sm);" title="Buka Spreadsheet Database / Unduh Excel">
             <i class="fa-solid fa-file-excel" style="color: #6EE7B7; font-size: 1rem;"></i>
             <span>Buka Spreadsheet / Excel</span>
             <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.7rem; opacity: 0.85;"></i>
@@ -214,22 +267,56 @@
 
       <!-- NAVIGATION TABS -->
       <div class="tab-container">
-        <button class="tab-btn active" id="tabBtnIncome" onclick="switchTab('income')">
-          <i class="fa-solid fa-file-invoice-dollar"></i> Laba Rugi (P&L)
+        <button class="tab-btn active" id="tabBtnOverview" onclick="switchTab('overview')">
+          <i class="fa-solid fa-book-open-reader"></i> Ringkasan Mudah
+        </button>
+        <button class="tab-btn" id="tabBtnIncome" onclick="switchTab('income')">
+          <i class="fa-solid fa-file-invoice-dollar"></i> Rincian Laba
         </button>
         <button class="tab-btn" id="tabBtnCashFlow" onclick="switchTab('cashflow')">
-          <i class="fa-solid fa-money-bill-transfer"></i> Arus Kas (Cash Flow)
+          <i class="fa-solid fa-money-bill-transfer"></i> Rincian Uang Masuk/Keluar
         </button>
         <button class="tab-btn" id="tabBtnVendor" onclick="switchTab('vendor')">
-          <i class="fa-solid fa-handshake"></i> Rekonsiliasi Titip Jual
+          <i class="fa-solid fa-handshake"></i> Vendor & Titip Jual
         </button>
         <button class="tab-btn" id="tabBtnClosing" onclick="switchTab('closing')">
-          <i class="fa-solid fa-book-bookmark"></i> Tutup Buku & Alokasi
+          <i class="fa-solid fa-book-bookmark"></i> Tutup Buku
         </button>
       </div>
 
+      <!-- TAB 0: RINGKASAN MUDAH (alur cerita untuk owner yang bukan orang keuangan) -->
+      <div id="tabContentOverview">
+        <div class="ov-intro">
+          <i class="fa-solid fa-lightbulb"></i>
+          <div>Baca dari atas ke bawah: <b>1</b> uang kita di rekening sekarang → <b>2</b> dari mana uang masuk & ke mana keluar bulan ini →
+          <b>3</b> untung bulan ini → <b>4</b> dibagi ke siapa → <b>5</b> yang masih harus kita bayar & kita tagih → <b>6</b> posisi tiap owner.
+          Angka lengkapnya ada di tab Laba Rugi dan Arus Kas.</div>
+        </div>
+        <div id="ovBody"><div class="fin-card" style="text-align:center;color:var(--text-muted);padding:2rem;"><i class="fa-solid fa-spinner fa-spin"></i> Menyusun ringkasan...</div></div>
+      </div>
+
       <!-- TAB 1: LABA RUGI (INCOME STATEMENT) -->
-      <div id="tabContentIncome">
+      <div id="tabContentIncome" style="display: none;">
+        <!-- RINGKASAN BULANAN (susunan sama dengan tab bulanan sheet perusahaan) -->
+        <div class="fin-card" id="monthlySummaryCard" style="margin-bottom: 1.5rem;">
+          <h3 style="font-size: 1.05rem; margin: 0 0 1rem; display: flex; align-items: center; gap: 0.5rem;">
+            <i class="fa-solid fa-table-list" style="color: var(--primary);"></i> Ringkasan Keuangan <span id="msMonthLabel">-</span>
+            <span id="msStatusBadge" style="font-size: 0.7rem; font-weight: 700; padding: 0.15rem 0.55rem; border-radius: 999px; background: #F3F4F6; color: #374151;">-</span>
+          </h3>
+          <div class="ms-grid">
+            <table class="ms-table" aria-label="Ringkasan keuangan bulanan">
+              <tbody id="msTableBody"><tr><td colspan="3" style="color: var(--text-muted);">Memuat…</td></tr></tbody>
+            </table>
+            <div>
+              <div style="font-size: 0.8rem; font-weight: 700; color: #191919; margin-bottom: 0.25rem;">Ke mana omzet bulan ini pergi</div>
+              <div style="font-size: 0.72rem; color: #666666; margin-bottom: 0.75rem;" id="msChartSub">HPP + biaya operasional + pembagian laba = total omzet</div>
+              <div class="ms-bar" id="msBar" role="img" aria-label="Pembagian omzet"></div>
+              <div class="ms-legend" id="msLegend"></div>
+              <div id="msNonRoutine" style="margin-top: 1rem; font-size: 0.75rem; color: #666666; line-height: 1.5;"></div>
+            </div>
+          </div>
+          <div id="msTooltip" class="ms-tooltip" role="tooltip" hidden></div>
+        </div>
         <!-- Top Metrics -->
         <div class="fin-metrics-grid">
           <div class="fin-card" style="border-left: 4px solid var(--primary);">
@@ -275,8 +362,16 @@
               <strong id="pnlConsignIncentive">Rp0</strong>
             </div>
             <div class="breakdown-row">
-              <span>Pre-Order (PO) Lunas</span>
+              <span>Pre-Order (PO) Lunas &amp; Diserahkan</span>
               <strong id="pnlPoRecognized">Rp0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Pendapatan Lain (DP PO Batal yang Tidak Direfund)</span>
+              <strong id="pnlOtherIncome">Rp0</strong>
+            </div>
+            <div class="breakdown-row" style="color: var(--text-muted); font-size: 0.8rem;">
+              <span>Info: Diskon kasir (sudah dipotong dari angka di atas)</span>
+              <span id="pnlSalesDiscounts">Rp0</span>
             </div>
             <div class="breakdown-row breakdown-total">
               <span>Total Pendapatan Usaha</span>
@@ -295,8 +390,12 @@
               <strong id="pnlPoHpp">Rp0</strong>
             </div>
             <div class="breakdown-row">
-              <span>Kompensasi Retur / Klaim HPP</span>
-              <strong id="pnlHppReturns">Rp0</strong>
+              <span>Selisih Stok Opname (kerugian + / temuan -)</span>
+              <strong id="pnlInventoryAdj">Rp0</strong>
+            </div>
+            <div class="breakdown-row" style="color: var(--text-muted); font-size: 0.8rem;">
+              <span>Info: HPP dibalik karena retur (sudah dipotong dari HPP penjualan)</span>
+              <span id="pnlHppReturns">Rp0</span>
             </div>
             <div class="breakdown-row breakdown-total">
               <span>Total HPP Terakui</span>
@@ -331,11 +430,11 @@
               <strong id="pnlAllocOwner2">Rp0</strong>
             </div>
             <div class="breakdown-row">
-              <span>Dana Darurat Usaha (10%)</span>
+              <span>Dana Darurat (10% dari sisa laba)</span>
               <strong id="pnlAllocEmergency">Rp0</strong>
             </div>
             <div class="breakdown-row">
-              <span>Keuntungan Ditahan / Kas Operasional (50%)</span>
+              <span>Laba Ditahan / modal putar (sisanya)</span>
               <strong id="pnlAllocRetained">Rp0</strong>
             </div>
             <div class="breakdown-row breakdown-total" style="background: #F8FAFC; padding: 0.65rem;">
@@ -348,6 +447,23 @@
 
       <!-- TAB 2: ARUS KAS (CASH FLOW STATEMENT) -->
       <div id="tabContentCashFlow" style="display: none;">
+        <!-- BALANCING (seperti "Sheet Balancing" perusahaan): kumulatif sejak awal, tanpa pembagian laba -->
+        <div class="fin-card" style="margin-bottom: 1.5rem;">
+          <h3 style="font-size: 1.05rem; margin: 0 0 0.35rem; display: flex; align-items: center; gap: 0.5rem;">
+            <i class="fa-solid fa-scale-balanced" style="color: var(--primary);"></i> Balancing — Uang Masuk vs Uang Keluar s.d. <span id="balAsOf">-</span>
+          </h3>
+          <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 1rem;">Kumulatif sejak awal pembukuan. Semua uang masuk (penjualan, PO, modal, bunga) dan semua uang keluar (pembelian stok + insentif + ongkir, biaya, aset, gaji owner). Tidak ada pembagian laba di sini.</div>
+          <div class="ms-grid">
+            <table class="ms-table"><tbody id="balInBody"></tbody></table>
+            <table class="ms-table"><tbody id="balOutBody"></tbody></table>
+          </div>
+          <table class="ms-table" style="margin-top: 1rem; max-width: 640px;"><tbody id="balSummaryBody"></tbody></table>
+          <div style="display: flex; gap: 0.75rem; align-items: center; margin-top: 1rem; flex-wrap: wrap;">
+            <label for="balBankInput" style="font-size: 0.82rem; font-weight: 700;">Uang di rekening (cek m-banking):</label>
+            <input id="balBankInput" type="number" min="0" step="1" class="form-control" style="max-width: 200px;" placeholder="mis. 4371056" oninput="renderBalancingDiff()">
+            <span id="balDiff" style="font-size: 0.85rem; font-weight: 700;"></span>
+          </div>
+        </div>
         <!-- Top Cash Status -->
         <div style="background: white; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.25rem; margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center;">
           <div style="display: flex; align-items: center; gap: 1rem;">
@@ -406,16 +522,24 @@
               <i class="fa-solid fa-arrow-down-long"></i> Rincian Uang Masuk (Dari Pembeli)
             </h3>
             <div class="breakdown-row">
-              <span>Kas Masuk Penjualan Retail Stok Sendiri</span>
+              <span>Kas Masuk Penjualan Kasir (stok sendiri + bruto titipan)</span>
               <strong id="cashInflowRetail">Rp0</strong>
-            </div>
-            <div class="breakdown-row">
-              <span>Kas Bruto Titipan Pelanggan (Barang Konsinyasi)</span>
-              <strong id="cashInflowConsign">Rp0</strong>
             </div>
             <div class="breakdown-row">
               <span>Uang Muka (DP) & Pelunasan Pre-Order</span>
               <strong id="cashInflowPO">Rp0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Setoran Modal Owner (bukan omzet)</span>
+              <strong id="cashInflowCapital">Rp0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Pendapatan Lain (bunga bank, dll.)</span>
+              <strong id="cashInflowOther">Rp0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Penerimaan Komisi / Klaim dari Vendor</span>
+              <strong id="cashInflowClaims">Rp0</strong>
             </div>
             <div class="breakdown-row breakdown-total">
               <span>Total Kas Masuk Fisik & Rekening</span>
@@ -444,10 +568,65 @@
               <span>Penarikan Kas Fisik Owner (Withdrawals)</span>
               <strong id="cashOutflowWithdrawals">Rp0</strong>
             </div>
+            <div class="breakdown-row">
+              <span>Refund Pelanggan (Retur &amp; Pembatalan PO)</span>
+              <strong id="cashOutflowRefunds">Rp0</strong>
+            </div>
+            <div class="breakdown-row">
+              <span>Pengeluaran Aset / Modal (non-rutin)</span>
+              <strong id="cashOutflowNonOps">Rp0</strong>
+            </div>
             <div class="breakdown-row breakdown-total">
               <span>Total Kas Keluar</span>
               <span style="color: #DC2626;" id="cashOutflowTotal">Rp0</span>
             </div>
+          </div>
+        </div>
+
+        <!-- Kas Masuk / Keluar Lain (Owner) -->
+        <div class="fin-card" style="margin-top: 1.5rem;">
+          <h3 style="font-size: 1rem; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem;">
+            <i class="fa-solid fa-money-bill-transfer"></i> Kas Masuk / Keluar Lain (Setoran Modal, Bunga Bank, Komisi Vendor)
+          </h3>
+          <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.75rem;">
+            Setoran &amp; penarikan modal tidak mempengaruhi laba. Pendapatan lain (mis. bunga bank) masuk laba rugi. Penerimaan komisi vendor melunasi piutang klaim vendor.
+          </p>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; align-items: end;">
+            <div>
+              <label style="font-size: 0.75rem; font-weight: 600;">Jenis</label>
+              <select id="otherCashType" class="form-control" style="width: 100%; padding: 0.5rem;" onchange="document.getElementById('otherCashVendorWrap').style.display = this.value === 'TERIMA_KLAIM_VENDOR' ? '' : 'none'">
+                <option value="SETORAN_MODAL">Setoran Modal Owner</option>
+                <option value="PENDAPATAN_NON_OPERASIONAL">Bunga Bank / Pendapatan Non-operasional (masuk modal)</option>
+                <option value="PENDAPATAN_LAIN">Pendapatan Lain (masuk laba bulanan)</option>
+                <option value="PENARIKAN_MODAL">Penarikan / Pengembalian Modal</option>
+                <option value="TERIMA_KLAIM_VENDOR">Terima Komisi / Klaim dari Vendor</option>
+              </select>
+            </div>
+            <div id="otherCashVendorWrap" style="display: none;">
+              <label style="font-size: 0.75rem; font-weight: 600;">Vendor ID</label>
+              <input type="text" id="otherCashVendor" class="form-control" placeholder="VND-..." style="width: 100%; padding: 0.5rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.75rem; font-weight: 600;">Tanggal</label>
+              <input type="date" id="otherCashDate" class="form-control" style="width: 100%; padding: 0.5rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.75rem; font-weight: 600;">Nominal (Rp)</label>
+              <input type="number" id="otherCashAmount" min="1" step="1" class="form-control" style="width: 100%; padding: 0.5rem;">
+            </div>
+            <div style="grid-column: span 2;">
+              <label style="font-size: 0.75rem; font-weight: 600;">Keterangan</label>
+              <input type="text" id="otherCashDesc" class="form-control" placeholder="Contoh: Setoran modal Hafiz" style="width: 100%; padding: 0.5rem;">
+            </div>
+            <div>
+              <button class="btn btn-primary" onclick="submitOtherCash()" id="otherCashBtn" style="width: 100%;"><i class="fa-solid fa-plus"></i> Catat</button>
+            </div>
+          </div>
+          <div style="overflow-x: auto; margin-top: 1rem;">
+            <table class="admin-table">
+              <thead><tr><th>Tanggal</th><th>Jenis</th><th>Keterangan</th><th style="text-align:right;">Nominal</th><th>Status</th><th></th></tr></thead>
+              <tbody id="otherCashTableBody"><tr><td colspan="6" style="text-align:center; color: var(--text-muted);">Belum ada transaksi bulan ini.</td></tr></tbody>
+            </table>
           </div>
         </div>
 
@@ -477,34 +656,45 @@
       <!-- TAB 3: REKONSILIASI VENDOR / TITIP JUAL -->
       <div id="tabContentVendor" style="display: none;">
         <div class="fin-card" style="margin-bottom: 1.5rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
             <div>
-              <h3 style="margin: 0; font-size: 1.15rem;" id="vndPartnerTitle"><i class="fa-solid fa-handshake" style="color: var(--primary);"></i> Rekonsiliasi Partner Titip Jual: Dzaki (Jaki)</h3>
-              <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem;" id="vndPartnerSubtitle">
-                Bagi hasil fleksibel per produk (harga normal beragam Rp 280k, Rp 380k, Rp 450k+, mendukung negosiasi kasir). Laba/insentif toko tetap terlindungi.
+              <h3 style="margin: 0; font-size: 1.15rem;" id="vndPartnerTitle"><i class="fa-solid fa-handshake" style="color: var(--primary);"></i> Buku Titip Jual</h3>
+              <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem; max-width: 760px;">
+                Catatan khusus barang titipan vendor (modal 100% dari vendor). Angka di sini <strong>tidak dihitung sebagai saldo rekening perusahaan</strong>.
+                Yang menjadi hak CrocsCircle hanya <strong>komisi</strong>; sisanya hak vendor.
               </p>
             </div>
             <button class="btn btn-primary" onclick="openSettlementModal()">
-              <i class="fa-solid fa-money-bill-transfer"></i> Eksekusi Settlement Baru
+              <i class="fa-solid fa-money-bill-transfer"></i> Catat Setoran ke Vendor
             </button>
           </div>
 
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
-            <div style="background: #F8FAFC; padding: 1rem; border-radius: 8px; border: 1px solid var(--border); border-left: 4px solid var(--primary);">
-              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Total Kewajiban Kotor (Gross)</span>
-              <div style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); margin-top: 0.25rem;" id="vndGrossPayable">Rp0</div>
-              <span style="font-size: 0.72rem; color: var(--text-muted);">Akumulasi hak partner dari unit terjual</span>
-            </div>
-            <div style="background: #F8FAFC; padding: 1rem; border-radius: 8px; border: 1px solid var(--border); border-left: 4px solid #DC2626;">
-              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Potongan Klaim Retur</span>
-              <div style="font-size: 1.35rem; font-weight: 800; color: #DC2626; margin-top: 0.25rem;" id="vndClaimsDeducted">Rp0</div>
-              <span style="font-size: 0.72rem; color: var(--text-muted);">Kompensasi piutang retur barang rusak</span>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+            <div style="background: #F8FAFC; padding: 1rem; border-radius: 8px; border: 1px solid var(--border); border-left: 4px solid #64748B;">
+              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Total penjualan titipan</span>
+              <div style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); margin-top: 0.25rem;" id="vndTotalSales">Rp0</div>
+              <span style="font-size: 0.72rem; color: var(--text-muted);" id="vndTotalSalesSub">0 pasang terjual</span>
             </div>
             <div style="background: #ECFDF5; padding: 1rem; border-radius: 8px; border: 1px solid #A7F3D0; border-left: 4px solid #059669;">
-              <span style="font-size: 0.75rem; color: #065F46; font-weight: 700; text-transform: uppercase;">Net Transfer Disetor ke Partner</span>
-              <div style="font-size: 1.35rem; font-weight: 800; color: #059669; margin-top: 0.25rem;" id="vndNetPayout">Rp0</div>
-              <span style="font-size: 0.72rem; color: #047857;">Gross dikurangi potongan klaim</span>
+              <span style="font-size: 0.75rem; color: #065F46; font-weight: 700; text-transform: uppercase;">Komisi CrocsCircle</span>
+              <div style="font-size: 1.35rem; font-weight: 800; color: #047857; margin-top: 0.25rem;" id="vndTotalCommission">Rp0</div>
+              <span style="font-size: 0.72rem; color: #047857;">Hak perusahaan dari barang titipan</span>
             </div>
+            <div style="background: #F8FAFC; padding: 1rem; border-radius: 8px; border: 1px solid var(--border); border-left: 4px solid var(--primary);">
+              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Total hak vendor</span>
+              <div style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); margin-top: 0.25rem;" id="vndGrossPayable">Rp0</div>
+              <span style="font-size: 0.72rem; color: var(--text-muted);">Harga laku − komisi</span>
+            </div>
+            <div style="background: #FFFBEB; padding: 1rem; border-radius: 8px; border: 1px solid #FDE68A; border-left: 4px solid #D97706;">
+              <span style="font-size: 0.75rem; color: #92400E; font-weight: 700; text-transform: uppercase;">Sisa perlu ditransfer ke vendor</span>
+              <div style="font-size: 1.35rem; font-weight: 800; color: #B45309; margin-top: 0.25rem;" id="vndNetPayout">Rp0</div>
+              <span style="font-size: 0.72rem; color: #92400E;">Sudah dikurangi semua potongan</span>
+            </div>
+          </div>
+
+          <div style="margin-top: 1.25rem; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;">
+            <div style="background: #F8FAFC; padding: 0.6rem 1rem; font-weight: 700; font-size: 0.85rem; border-bottom: 1px solid var(--border);">Rincian perhitungan</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 0.86rem;" id="vndCalcTable"></table>
           </div>
         </div>
 
@@ -516,11 +706,11 @@
                 <i class="fa-solid fa-boxes-packing"></i> Rincian Transaksi Penjualan Barang Titip Jual
               </h3>
               <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">
-                Daftar fisik barang titip jual yang telah laku di kasir (POS), harga normal vs harga laku riil (setelah nego), insentif toko, dan hak bersih partner.
+                Setiap barang titipan yang laku: harga laku, komisi CrocsCircle, dan hak vendor.
               </p>
             </div>
-            <!-- Quick Stats Badges -->
-            <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
+            <!-- Quick Stats Badges (disembunyikan: sudah ada di kartu atas) -->
+            <div style="display: none; gap: 0.6rem; flex-wrap: wrap;">
               <div style="background: #EFF6FF; border: 1px solid #BFDBFE; padding: 0.35rem 0.75rem; border-radius: 6px; font-size: 0.78rem;">
                 <span style="color: #1E40AF; font-weight: 600;">Total Laku:</span>
                 <strong id="badgeSoldUnits" style="color: #1D4ED8; margin-left: 3px;">0 psg</strong>
@@ -545,8 +735,9 @@
             <div>
               <select id="filterSoldStatus" class="form-input" style="padding: 0.5rem 0.75rem; font-size: 0.85rem; border: 1px solid var(--border); border-radius: 6px; background: white;" onchange="onFilterSoldItems()">
                 <option value="ALL">Semua Status Setoran</option>
-                <option value="UNPAID">⏳ Belum Disetor (Outstanding)</option>
-                <option value="PAID">✅ Sudah Disetor (Settled)</option>
+                <option value="UNPAID">⏳ Belum Disetor</option>
+                <option value="PAID">✅ Sudah Disetor</option>
+                <option value="COLLECTED">Uang diterima vendor</option>
               </select>
             </div>
             <div>
@@ -570,9 +761,9 @@
                   <th style="text-align: center; min-width: 65px;">Qty</th>
                   <th style="text-align: right; min-width: 110px;">Harga Normal</th>
                   <th style="text-align: right; min-width: 135px;">Harga Laku (Realisasi)</th>
-                  <th style="text-align: center; min-width: 135px;">Laba CrocsCircle</th>
-                  <th style="text-align: right; min-width: 120px;">Hak Bersih Partner</th>
-                  <th style="text-align: right; min-width: 130px;">Total Setor Partner</th>
+                  <th style="text-align: center; min-width: 135px;">Komisi CrocsCircle</th>
+                  <th style="text-align: right; min-width: 120px;">Hak Vendor / pasang</th>
+                  <th style="text-align: right; min-width: 130px;">Total Hak Vendor</th>
                   <th style="text-align: center; min-width: 120px;">Status Setor</th>
                 </tr>
               </thead>
@@ -587,8 +778,8 @@
         <div class="fin-card">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
             <div>
-              <h3 style="font-size: 1.05rem; margin: 0;"><i class="fa-solid fa-clock-rotate-left"></i> Riwayat Settlement Pembayaran Partner</h3>
-              <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">Daftar pembayaran transfer bagi hasil yang telah dieksekusi secara resmi.</p>
+              <h3 style="font-size: 1.05rem; margin: 0;"><i class="fa-solid fa-clock-rotate-left"></i> Riwayat Setoran ke Vendor</h3>
+              <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">Setiap transfer hak vendor yang sudah dicatat.</p>
             </div>
           </div>
           <div style="overflow-x: auto;">
@@ -597,15 +788,15 @@
                 <tr>
                   <th>No. Settlement</th>
                   <th>Tanggal</th>
-                  <th style="text-align: right;">Gross Payable</th>
-                  <th style="text-align: right;">Potongan Klaim</th>
+                  <th style="text-align: right;">Hak Vendor</th>
+                  <th style="text-align: right;">Potongan</th>
                   <th style="text-align: right;">Net Disetor</th>
                   <th style="text-align: center;">Metode Bayar</th>
                   <th style="text-align: center;">Status</th>
                 </tr>
               </thead>
               <tbody id="vndSettlementTableBody">
-                <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Belum ada riwayat settlement pada periode ini.</td></tr>
+                <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Belum ada setoran ke vendor yang dicatat.</td></tr>
               </tbody>
             </table>
           </div>
@@ -627,7 +818,7 @@
           </div>
           <div style="display: flex; gap: 0.75rem;">
             <button id="btnExecuteClose" class="btn btn-primary" onclick="openClosePeriodModal()">
-              <i class="fa-solid fa-lock"></i> Eksekusi Tutup Buku (Month-End Close)
+              <i class="fa-solid fa-lock"></i> Tutup Buku Bulan Ini
             </button>
             <button id="btnExecuteReopen" class="btn btn-danger" style="display: none;" onclick="openReopenModal()">
               <i class="fa-solid fa-lock-open"></i> Reopen Periode (Buka Kembali)
@@ -638,38 +829,54 @@
         <!-- 4 Fund Balances Grid -->
         <div style="margin-bottom: 1.5rem;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
-            <h3 style="margin: 0; font-size: 1rem;"><i class="fa-solid fa-vault"></i> Saldo Real 4 Pos Keuntungan Bisnis</h3>
+            <h3 style="margin: 0; font-size: 1rem;"><i class="fa-solid fa-vault"></i> Posisi Uang Hasil Laba (sejak awal)</h3>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Bukan kekurangan uang. Ini pembagian laba yang sudah ditutup buku: jatah owner yang belum diambil, isi kantong Dana Darurat, dan laba yang ditahan.</div>
             <button class="btn btn-secondary" onclick="openWithdrawModal()" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;">
-              <i class="fa-solid fa-money-bill-transfer"></i> Catat Penarikan Kas Fisik (Withdrawal)
+              <i class="fa-solid fa-money-bill-transfer"></i> Catat Transfer Gaji Owner
             </button>
           </div>
           <div class="fin-metrics-grid">
             <div class="fin-card" style="border-top: 3px solid var(--primary);">
-              <span style="font-size: 0.75rem; color: var(--text-muted);">POS OWNER 1 (HAFIZ - 20%)</span>
+              <span style="font-size: 0.75rem; color: var(--text-muted);">JATAH HAFIZ BELUM DIAMBIL</span>
               <div style="font-size: 1.3rem; font-weight: 800; color: var(--primary); margin: 0.35rem 0;" id="fundOwner1">Rp0</div>
               <span style="font-size: 0.72rem; color: var(--text-muted);" id="subOwner1">Tarik kas: Rp0</span>
             </div>
             <div class="fin-card" style="border-top: 3px solid var(--primary);">
-              <span style="font-size: 0.75rem; color: var(--text-muted);">POS OWNER 2 (HARITS - 20%)</span>
+              <span style="font-size: 0.75rem; color: var(--text-muted);">JATAH HARITS BELUM DIAMBIL</span>
               <div style="font-size: 1.3rem; font-weight: 800; color: var(--primary); margin: 0.35rem 0;" id="fundOwner2">Rp0</div>
-              <span style="font-size: 0.72rem; color: var(--text-muted);" id="subOwner2">Tarik kas: Rp0</span>
+              <span style="font-size: 0.72rem; color: var(--text-muted);" id="subOwner2">-</span>
             </div>
             <div class="fin-card" style="border-top: 3px solid #D97706;">
-              <span style="font-size: 0.75rem; color: var(--text-muted);">DANA DARURAT USAHA (10%)</span>
+              <span style="font-size: 0.75rem; color: var(--text-muted);">KANTONG DANA DARURAT</span>
               <div style="font-size: 1.3rem; font-weight: 800; color: #D97706; margin: 0.35rem 0;" id="fundEmergency">Rp0</div>
-              <span style="font-size: 0.72rem; color: var(--text-muted);">Cadangan operasional krisis</span>
+              <span style="font-size: 0.72rem; color: var(--text-muted);">= saldo kantong Dana Darurat di aplikasi bank</span>
+              <button class="btn btn-sm btn-outline" style="margin-top:0.5rem; font-size:0.72rem;" onclick="useEmergencyFundPrompt()"><i class="fa-solid fa-life-ring"></i> Pakai Dana Darurat</button>
+              <button class="btn btn-sm btn-outline" style="margin-top:0.35rem; font-size:0.72rem;" onclick="recordEmergencyIncomePrompt()"><i class="fa-solid fa-coins"></i> Catat Bunga / Uang Masuk</button>
             </div>
             <div class="fin-card" style="border-top: 3px solid #059669;">
-              <span style="font-size: 0.75rem; color: var(--text-muted);">KEUNTUNGAN DITAHAN (50%)</span>
+              <span style="font-size: 0.75rem; color: var(--text-muted);">LABA DITAHAN (MODAL PUTAR)</span>
               <div style="font-size: 1.3rem; font-weight: 800; color: #059669; margin: 0.35rem 0;" id="fundRetained">Rp0</div>
-              <span style="font-size: 0.72rem; color: var(--text-muted);">Modal reinvestasi persediaan</span>
+              <span style="font-size: 0.72rem; color: var(--text-muted);">Laba yang dibiarkan di usaha untuk modal belanja stok</span>
             </div>
           </div>
         </div>
 
+        <!-- Talangan & uang yang dipegang (owner + admin/pegawai) -->
+        <div class="fin-card" style="margin-bottom: 1.5rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+            <h3 style="font-size: 1rem; margin: 0;"><i class="fa-solid fa-people-arrows"></i> Talangan & Uang yang Dipegang</h3>
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              <button class="btn btn-sm btn-outline" onclick="recordStaffHoldPrompt()"><i class="fa-solid fa-hand-holding-dollar"></i> Pegawai pinjam / pegang uang perusahaan</button>
+            </div>
+          </div>
+          <div style="font-size:0.78rem; color:var(--text-muted); margin:0.35rem 0 0.9rem;">Semua yang belum beres antara perusahaan dan orang: <b>talangan</b> (biaya dibayar pakai uang pribadi, perusahaan harus mengganti) dan <b>uang perusahaan yang masih dipegang</b> (harus disetor). Selama ada di sini, saldo web tetap sama dengan bank.</div>
+          <div id="ledgerOwners" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:0.75rem;"></div>
+          <div id="ledgerPeople" style="margin-top:0.9rem;"></div>
+        </div>
+
         <!-- Snapshots Audit Trail Table -->
         <div class="fin-card">
-          <h3 style="font-size: 1rem; margin-bottom: 1rem;"><i class="fa-solid fa-timeline"></i> Audit Trail Riwayat Tutup Buku (CLOSING_BULANAN)</h3>
+          <h3 style="font-size: 1rem; margin-bottom: 1rem;"><i class="fa-solid fa-timeline"></i> Riwayat Tutup Buku</h3>
           <div style="overflow-x: auto;">
             <table class="admin-table">
               <thead>
@@ -808,10 +1015,9 @@
         <div style="margin-bottom: 0.75rem;">
           <label style="font-size: 0.8rem; font-weight: 700;">Metode Pembayaran:</label>
           <select id="settlementPaymentMethod" class="form-control" style="width: 100%; padding: 0.5rem; margin-top: 0.25rem;">
-            <option value="TRANSFER_BCA">Transfer Bank BCA</option>
-            <option value="TRANSFER_MANDIRI">Transfer Mandiri</option>
-            <option value="QRIS">QRIS / E-Wallet</option>
-            <option value="CASH">Tunai (Cash)</option>
+            <option value="TRANSFER">Transfer dari rekening CrocsCircle</option>
+            <option value="QRIS">QRIS / e-wallet</option>
+            <option value="CASH">Tunai</option>
           </select>
         </div>
         <div style="margin-bottom: 0.75rem;">
@@ -841,19 +1047,19 @@
         <div style="margin-bottom: 0.75rem;">
           <label style="font-size: 0.8rem; font-weight: 700;">Pos Dana yang Ditarik:</label>
           <select id="withdrawFundType" class="form-control" style="width: 100%; padding: 0.5rem; margin-top: 0.25rem;">
-            <option value="OWNER_1">Owner 1 (Hafiz)</option>
-            <option value="OWNER_2">Owner 2 (Harits)</option>
-            <option value="EMERGENCY_FUND">Dana Darurat</option>
-            <option value="RETAINED_PROFIT">Keuntungan Ditahan</option>
+            <option value="OWNER_1">Gaji / bagian laba Hafiz</option>
+            <option value="OWNER_2">Gaji / bagian laba Harits</option>
+            <option value="LABA_DITAHAN">Laba Ditahan</option>
           </select>
+          <span class="form-hint">Untuk transfer gaji/bagian laba ke owner. Mau <strong>pakai Dana Darurat</strong>? Catat biayanya di menu <strong>Pengeluaran</strong> lalu centang "Dibayar pakai Dana Darurat" — atau pakai tombol "Pakai Dana Darurat" di kartu Dana Darurat.</span>
         </div>
         <div style="margin-bottom: 0.75rem;">
           <label style="font-size: 0.8rem; font-weight: 700;">Nominal Penarikan (Rp):</label>
-          <input type="number" id="withdrawAmount" value="50000" class="form-control" style="width: 100%; padding: 0.5rem; margin-top: 0.25rem;" />
+          <input type="number" id="withdrawAmount" value="" placeholder="Nominal yang ditransfer" class="form-control" style="width: 100%; padding: 0.5rem; margin-top: 0.25rem;" />
         </div>
         <div style="margin-bottom: 0.75rem;">
           <label style="font-size: 0.8rem; font-weight: 700;">Catatan / Keperluan Penarikan:</label>
-          <input type="text" id="withdrawNotes" value="Penarikan dividen kas Owner" class="form-control" style="width: 100%; padding: 0.5rem; margin-top: 0.25rem;" />
+          <input type="text" id="withdrawNotes" value="" placeholder="Mis. Transfer gaji Desember ke Hafiz" class="form-control" style="width: 100%; padding: 0.5rem; margin-top: 0.25rem;" />
         </div>
       </div>
       <div style="padding: 1rem 1.25rem; background: #F8FAFC; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem;">

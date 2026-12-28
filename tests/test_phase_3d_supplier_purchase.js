@@ -289,8 +289,8 @@ const invoiceData1 = {
 const invoice1 = InventoryService.createPurchaseInvoice(invoiceData1);
 assert(invoice1.success === true, "Pembuatan faktur pembelian berhasil");
 assert(invoice1.purchase_id.startsWith("PUR-"), `ID Faktur berformat PUR- (${invoice1.purchase_id})`);
-assert(invoice1.subtotal === 1500000, "Subtotal kotor 10 x 150.000 = 1.500.000");
-assert(invoice1.total_purchase === 1550000, "Total faktur termasuk ongkir 50.000 = 1.550.000");
+assert(invoice1.subtotal === 1600000, "Subtotal 10 x (150.000 + insentif 10.000) = 1.600.000");
+assert(invoice1.total_purchase === 1650000, "Total faktur termasuk ongkir 50.000 = 1.650.000 (= nilai persediaan)");
 assert(invoice1.receiving_status === "UNRECEIVED", "Status penerimaan awal adalah UNRECEIVED");
 assert(invoice1.payment_status === "UNPAID", "Status pembayaran awal adalah UNPAID");
 
@@ -497,8 +497,8 @@ const multiInvoice = InventoryService.createPurchaseInvoice(multiInvoiceData);
 assert(multiInvoice.success === true, "Faktur multi-item berhasil dibuat");
 assert(multiInvoice.items_count === 2, "Faktur mencatat 2 item varian berbeda");
 // subtotal = (3 * 150.000) + (4 * 140.000) = 450.000 + 560.000 = 1.010.000
-assert(multiInvoice.subtotal === 1010000, "Subtotal tepat 1.010.000");
-assert(multiInvoice.total_purchase === 1040000, "Total purchase dengan ongkir 30.000 = 1.040.000");
+assert(multiInvoice.subtotal === 1080000, "Subtotal tepat 3 x 160.000 + 4 x 150.000 = 1.080.000");
+assert(multiInvoice.total_purchase === 1110000, "Total purchase dengan ongkir 30.000 = 1.110.000");
 
 // Terima parsial: 3 unit VAR-PUR-01 tiba duluan, VAR-PUR-02 belum
 const multiRcv1 = InventoryService.receivePurchaseShipment({
@@ -547,7 +547,7 @@ assert(incomeStmt.expenses_breakdown.operational_expenses === 0, "Beban operasio
 // Reconciliasi kas: pembelian stok dicatat di cash_outflow.stock_purchases_paid, bukan di operational_expenses_paid
 const cashRecon = FinancialService.getMonthlyCashAndVendorReconciliation(11, 2026);
 assert(cashRecon.cash_outflow.operational_expenses_paid === 0, "Arus kas beban operasional tetap Rp0");
-assert(cashRecon.cash_outflow.stock_purchases_paid > 0, "Arus kas pembelian stok tercatat terpisah pada stock_purchases_paid");
+assert(cashRecon.cash_outflow.stock_purchases_paid === 0, "Faktur yang belum dibayar BUKAN kas keluar (stock_purchases_paid = 0 sampai ada pembayaran)");
 
 // -------------------------------------------------------------------------
 // SKENARIO 7: Pencatatan Pengeluaran Operasional Sah

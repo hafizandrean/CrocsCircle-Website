@@ -49,7 +49,7 @@ const InventoryService = (function() {
     const consAvail = Math.max(0, consPhys - consRes);
 
     const totalAvail = ownedAvail + consAvail;
-    const minStock = Number(row.minimum_stock) || 2;
+    const minStock = DatabaseHelper.num(row.minimum_stock, 2);
 
     return {
       variant_id: variantId,
@@ -90,6 +90,13 @@ const InventoryService = (function() {
   /**
    * Pencatatan penerimaan stok sendiri (Pembelian Stok dari Supplier / Vendor Outright)
    */
+  /** Dasar perhitungan HPP batch milik sendiri: FULL | MODAL_INSENTIF | MODAL (lihat receiveOwnedStockBatch). */
+  function getHppCostBasis() {
+    const row = DatabaseHelper.getRowByPk("PENGATURAN", "setting_key", "HPP_COST_BASIS");
+    const v = row ? String(row.setting_value || "").trim().toUpperCase() : "";
+    return v === "MODAL" || v === "MODAL_INSENTIF" ? v : "FULL";
+  }
+
   function receiveOwnedStockBatch(purchaseId, variantId, quantity, baseUnitCost, vendorIncentive, notes, createdBy, allocatedShippingCost) {
     return DatabaseHelper.withLock(30000, function() {
       const qty = parseInt(quantity, 10);
@@ -97,13 +104,24 @@ const InventoryService = (function() {
         throw new Error("Kuantitas penerimaan stok harus angka positif lebih dari 0.");
       }
 
-      const baseCost = parseFloat(baseUnitCost) || 0;
-      const incentive = parseFloat(vendorIncentive) || 0;
-      const shippingAlloc = parseFloat(allocatedShippingCost) || 0;
-      const shippingAllocPerUnit = qty > 0 ? (shippingAlloc / qty) : 0;
-      const unitCost = baseCost + incentive + shippingAllocPerUnit;
+      const baseCost = DatabaseHelper.num(baseUnitCost);
+      const incentive = DatabaseHelper.num(vendorIncentive);
+      const shippingAlloc = DatabaseHelper.num(allocatedShippingCost);
+      if (baseCost < 0 || incentive < 0 || shippingAlloc < 0) {
+        throw new Error("Harga modal, insentif, dan alokasi ongkir tidak boleh negatif.");
+      }
+      // Dasar HPP (pengaturan HPP_COST_BASIS):
+      //   MODAL          = harga modal saja (aturan sheet perusahaan: insentif & ongkir masuk arus kas, bukan laba rugi bulanan)
+      //   MODAL_INSENTIF = modal + insentif vendor
+      //   FULL (bawaan)  = modal + insentif + ongkir (standar akuntansi biaya perolehan)
+      // Tagihan supplier & kas keluar selalu memakai total faktur penuh; yang berubah hanya HPP / nilai persediaan.
+      const basis = getHppCostBasis();
+      const batchTotalCost = basis === "MODAL" ? Math.round(qty * baseCost)
+        : basis === "MODAL_INSENTIF" ? Math.round(qty * (baseCost + incentive))
+        : Math.round(qty * (baseCost + incentive) + shippingAlloc);
+      const unitCost = batchTotalCost / qty;
       const now = new Date();
-      const batchId = "PURD-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const batchId = DatabaseHelper.newId("PURD", now);
 
       // 1. Simpan batch persediaan baru di DETAIL_PEMBELIAN
       const batchData = {
@@ -116,7 +134,8 @@ const InventoryService = (function() {
         vendor_incentive: incentive,
         shipping_cost_allocation: shippingAlloc,
         unit_cost: unitCost,
-        subtotal: qty * unitCost
+        subtotal: batchTotalCost,
+        remaining_cost: batchTotalCost
       };
       DatabaseHelper.insertRow("DETAIL_PEMBELIAN", batchData);
 
@@ -127,7 +146,7 @@ const InventoryService = (function() {
       });
 
       // 3. Catat mutasi stok
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const movementId = DatabaseHelper.newId("MOV", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -157,8 +176,9 @@ const InventoryService = (function() {
    * Pencatatan penerimaan barang konsinyasi / titipan vendor (Dzaki dll.)
    * Membentuk Lot Konsinyasi Unik di BATCH_KONSINYASI untuk pelacakan multi-vendor & remaining_qty.
    */
-  function receiveConsignmentStock(vendorId, variantId, quantity, notes, createdBy) {
+  function receiveConsignmentStock(vendorId, variantId, quantity, notes, createdBy, lotTerms) {
     return DatabaseHelper.withLock(30000, function() {
+      const lotTermValues = normalizeLotTermsInput(lotTerms || {});
       const qty = parseInt(quantity, 10);
       if (isNaN(qty) || qty <= 0) {
         throw new Error("Kuantitas barang titipan harus angka positif lebih dari 0.");
@@ -174,7 +194,7 @@ const InventoryService = (function() {
       });
 
       // 1. Buat Batch Lot Konsinyasi Unik di BATCH_KONSINYASI
-      const lotId = "LOT-CNS-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const lotId = DatabaseHelper.newId("LOT-CNS", now);
       const lotData = {
         consignment_lot_id: lotId,
         vendor_id: vendorId,
@@ -184,12 +204,17 @@ const InventoryService = (function() {
         received_date: now,
         reference_id: notes || ("Titipan vendor " + vendorId),
         created_by: createdBy || "SYSTEM",
-        status: "ACTIVE"
+        status: "ACTIVE",
+        vendor_share_unit: lotTermValues.vendor_share_unit,
+        incentive_unit: lotTermValues.incentive_unit,
+        fee_type: lotTermValues.fee_type,
+        min_selling_price: lotTermValues.min_selling_price,
+        updated_at: now
       };
       DatabaseHelper.insertRow("BATCH_KONSINYASI", lotData);
 
       // 2. Catat Mutasi Stok dengan referensi lotId
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const movementId = DatabaseHelper.newId("MOV", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -216,152 +241,406 @@ const InventoryService = (function() {
   }
 
   /**
+   * Nilai sisa batch (rupiah) — memakai remaining_cost bila tersedia (batch baru),
+   * atau remaining_qty x unit_cost untuk batch lama.
+   */
+  function batchRemainingCost(batch) {
+    const remQty = DatabaseHelper.num(batch.remaining_qty);
+    if (batch.remaining_cost !== "" && batch.remaining_cost !== undefined && batch.remaining_cost !== null && isFinite(Number(batch.remaining_cost))) {
+      return Number(batch.remaining_cost);
+    }
+    return Math.round(remQty * DatabaseHelper.num(batch.unit_cost));
+  }
+
+  /**
+   * Mengambil batch FIFO aktif (tertua dulu) untuk varian tertentu.
+   */
+  function getActiveBatchesFIFO(variantId) {
+    const batches = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", b =>
+      String(b.variant_id) === String(variantId) && DatabaseHelper.num(b.remaining_qty) > 0
+    );
+    batches.sort((a, b) => (a._rowIndex || 0) - (b._rowIndex || 0));
+    return batches;
+  }
+
+  /**
+   * Asal batch stok sendiri per varian, berurutan sesuai antrean FIFO (tanpa angka modal, aman untuk Admin/kasir).
+   * @return {Object} { [variant_id]: [{ batch_id, fifo_order, purchase_id, vendor_id, vendor_name, purchase_date, remaining_qty }] }
+   */
+  function listOwnedBatchSources() {
+    const purchases = {};
+    DatabaseHelper.getAllRows("PEMBELIAN_STOK").forEach(p => { purchases[p.purchase_id] = p; });
+    const vendors = {};
+    DatabaseHelper.getAllRows("VENDORS").forEach(v => { vendors[v.vendor_id] = v.vendor_name; });
+    const rows = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", b => DatabaseHelper.num(b.remaining_qty) > 0);
+    rows.sort((a, b) => (a._rowIndex || 0) - (b._rowIndex || 0));
+    const out = {};
+    rows.forEach(b => {
+      const pur = purchases[b.purchase_id] || {};
+      const isAdj = String(b.purchase_id || "").indexOf("ADJ-") === 0;
+      let date = "";
+      if (pur.purchase_date) {
+        const d = pur.purchase_date instanceof Date ? pur.purchase_date : new Date(pur.purchase_date);
+        date = isNaN(d.getTime()) ? String(pur.purchase_date) : Utilities.formatDate(d, "GMT+7", "yyyy-MM-dd");
+      }
+      const list = out[b.variant_id] = out[b.variant_id] || [];
+      list.push({
+        batch_id: b.purchase_detail_id,
+        fifo_order: list.length + 1,
+        purchase_id: b.purchase_id,
+        vendor_id: pur.vendor_id || "",
+        vendor_name: pur.vendor_id ? (vendors[pur.vendor_id] || pur.supplier_name || pur.vendor_id) : (isAdj ? "Penyesuaian stok opname" : (pur.supplier_name || "-")),
+        purchase_date: date,
+        remaining_qty: DatabaseHelper.num(b.remaining_qty)
+      });
+    });
+    return out;
+  }
+
+  /**
+   * Inti FIFO: memotong remaining_qty & remaining_cost batch tertua.
+   * Biaya per potongan exact: bila seluruh sisa batch diambil, biaya = seluruh sisa nilai batch,
+   * sehingga total HPP sepanjang umur batch selalu sama persis dengan biaya perolehannya.
+   * Tidak mengubah tabel STOK (pemanggil yang mengatur stok fisik/reservasi).
+   */
+  function consumeBatchesFIFO(variantId, qtyNeeded, preferredBatchId) {
+    const batches = getActiveBatchesFIFO(variantId);
+    // Pilihan batch (identifikasi khusus): bila kasir tahu pasangan fisik ini berasal dari batch/vendor tertentu,
+    // batch itu dipakai lebih dulu; sisa kebutuhan (bila ada) tetap diambil dari batch tertua (FIFO).
+    if (preferredBatchId) {
+      const pi = batches.findIndex(b => String(b.purchase_detail_id) === String(preferredBatchId));
+      if (pi < 0) {
+        throw new Error("Batch " + preferredBatchId + " tidak ditemukan atau sudah habis untuk varian " + variantId + ".");
+      }
+      batches.unshift(batches.splice(pi, 1)[0]);
+    }
+    const totalInBatches = batches.reduce((s, b) => s + DatabaseHelper.num(b.remaining_qty), 0);
+    if (totalInBatches < qtyNeeded) {
+      throw new Error("Inkonsistensi data: Total sisa pada batch pembelian (" + totalInBatches + ") lebih kecil dari kuantitas yang diminta (" + qtyNeeded + ") untuk varian " + variantId + ". Hubungi Owner.");
+    }
+    let remaining = qtyNeeded;
+    const allocations = [];
+    for (let i = 0; i < batches.length && remaining > 0; i++) {
+      const batch = batches[i];
+      const batchQty = DatabaseHelper.num(batch.remaining_qty);
+      const batchCost = batchRemainingCost(batch);
+      const take = Math.min(batchQty, remaining);
+      const cost = take === batchQty ? batchCost : Math.round(batchCost * take / batchQty);
+      allocations.push({
+        batch_id: batch.purchase_detail_id,
+        quantity: take,
+        total_hpp: cost,
+        hpp_unit: cost / take,
+        previous_remaining_qty: batchQty,
+        previous_remaining_cost: batchCost,
+        new_remaining_qty: batchQty - take,
+        new_remaining_cost: batchCost - cost
+      });
+      remaining -= take;
+    }
+    // Tulis batch satu per satu; bila gagal di tengah, kembalikan batch yang sudah ditulis
+    // (pengaman untuk runtime tanpa transaksi database, mis. Google Apps Script).
+    const applied = [];
+    try {
+      allocations.forEach(a => {
+        DatabaseHelper.updateRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", a.batch_id, {
+          remaining_qty: a.new_remaining_qty,
+          remaining_cost: a.new_remaining_cost
+        });
+        applied.push(a);
+      });
+    } catch (err) {
+      applied.forEach(a => {
+        try {
+          DatabaseHelper.updateRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", a.batch_id, {
+            remaining_qty: a.previous_remaining_qty,
+            remaining_cost: a.previous_remaining_cost
+          });
+        } catch (e) {}
+      });
+      throw new Error("Gagal mengeksekusi alokasi FIFO (batch dikembalikan): " + err.message);
+    }
+    return {
+      allocations: allocations,
+      total_hpp: allocations.reduce((s, a) => s + a.total_hpp, 0)
+    };
+  }
+
+  /**
    * Pemotongan Stok Milik Sendiri Menggunakan Algoritma FIFO Murni
    * Mendukung split-batch jika kuantitas melintasi beberapa batch pembelian.
    */
-  function depleteOwnedStockFIFO(salesId, variantId, requestedQty, sellingPrice, createdBy, idempotencyKey) {
+  function depleteOwnedStockFIFO(salesId, variantId, requestedQty, sellingPrice, createdBy, idempotencyKey, preferredBatchId) {
     return DatabaseHelper.withLock(30000, function() {
       const qtyNeeded = parseInt(requestedQty, 10);
       if (isNaN(qtyNeeded) || qtyNeeded <= 0) {
         throw new Error("Kuantitas yang diminta harus lebih dari 0.");
       }
 
-      // 1. Cek Idempotency: Cegah double deduction
+      // 1. Cek Idempotency (hanya berdasarkan kunci eksplisit)
       if (idempotencyKey) {
-        const existingMutations = DatabaseHelper.getAllRows("MUTASI_STOK", m => 
-          String(m.reference_id) === String(idempotencyKey) || String(m.reference_id) === String(salesId)
+        const existingMutations = DatabaseHelper.getAllRows("MUTASI_STOK", m =>
+          String(m.reference_id) === String(idempotencyKey) && m.movement_type === "SALES_DISPATCH"
         );
         if (existingMutations.length > 0) {
-          // Permintaan ini sudah pernah diproses sebelumnya
+          // Permintaan ulang (retry / klik ganda): JANGAN potong stok lagi; kembalikan hasil sebelumnya.
+          const prior = existingMutations[0];
           return {
             success: true,
             idempotentReplay: true,
-            message: "Transaksi telah diproses sebelumnya (Idempotency matched).",
-            allocations: []
+            salesId: salesId,
+            variantId: variantId,
+            totalQty: Math.abs(DatabaseHelper.num(prior.quantity)),
+            allocations: [],
+            total_hpp: Math.abs(DatabaseHelper.num(prior.value_amount))
           };
         }
       }
 
-      // 2. Validasi Ketersediaan Stok Sendiri
+      // 2. Validasi Ketersediaan Stok Sendiri (stok yang di-booking PO tidak boleh terjual)
       const currentStock = getStock(variantId);
       if (currentStock.owned_available_stock < qtyNeeded) {
         throw new Error("Stok sendiri tidak mencukupi untuk varian " + variantId + ". Tersedia siap jual: " + currentStock.owned_available_stock + ", Diminta: " + qtyNeeded);
       }
 
-      // 3. Ambil seluruh batch aktif untuk varian ini yang masih memiliki sisa stok (remaining_qty > 0)
-      const allBatches = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", b => 
-        String(b.variant_id) === String(variantId) && Number(b.remaining_qty) > 0
-      );
-
-      // Urutkan FIFO: batch tertua diproses terlebih dahulu berdasarkan baris fisik atau tanggal
-      allBatches.sort((a, b) => {
-        if (a._rowIndex && b._rowIndex && a._rowIndex !== b._rowIndex) {
-          return a._rowIndex - b._rowIndex;
-        }
-        const dateA = a.purchase_detail_id || a.purchase_id || "";
-        const dateB = b.purchase_detail_id || b.purchase_id || "";
-        if (dateA !== dateB) return dateA.localeCompare(dateB);
-        return 0;
+      const price = DatabaseHelper.num(sellingPrice);
+      const fifo = consumeBatchesFIFO(variantId, qtyNeeded, preferredBatchId);
+      const now = new Date();
+      try {
+      updateStockValues(variantId, {
+        owned_physical_stock: currentStock.owned_physical_stock - qtyNeeded
       });
 
-      // Hitung total sisa yang ada pada batch
-      const totalAvailableInBatches = allBatches.reduce((sum, b) => sum + Number(b.remaining_qty), 0);
-      if (totalAvailableInBatches < qtyNeeded) {
-        throw new Error("Inkonsistensi data: Total sisa pada batch pembelian (" + totalAvailableInBatches + ") lebih kecil dari kuantitas yang diminta (" + qtyNeeded + "). Hubungi Owner.");
+      DatabaseHelper.insertRow("MUTASI_STOK", {
+        movement_id: DatabaseHelper.newId("MOV", now),
+        movement_date: now,
+        variant_id: variantId,
+        stock_category: "OWNED",
+        movement_type: "SALES_DISPATCH",
+        quantity: -qtyNeeded,
+        value_amount: -fifo.total_hpp,
+        reference_type: "SALES",
+        reference_id: idempotencyKey || salesId,
+        notes: "Penjualan FIFO sales " + salesId + " (" + fifo.allocations.length + " batch terpakai)",
+        created_by: createdBy || "SYSTEM",
+        created_at: now
+      });
+      } catch (err) {
+        // Kembalikan batch & stok fisik bila pencatatan gagal (runtime tanpa transaksi database)
+        fifo.allocations.forEach(a => {
+          try {
+            DatabaseHelper.updateRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", a.batch_id, {
+              remaining_qty: a.previous_remaining_qty,
+              remaining_cost: a.previous_remaining_cost
+            });
+          } catch (e) {}
+        });
+        try { updateStockValues(variantId, { owned_physical_stock: currentStock.owned_physical_stock }); } catch (e) {}
+        throw err;
       }
 
-      let remainingToDeduct = qtyNeeded;
-      const plannedAllocations = [];
+      DatabaseHelper.logActivity(createdBy, "FIFO_DISPATCH_OWNED", "INVENTORY", salesId, "Pengurangan FIFO " + qtyNeeded + " unit varian " + variantId + " melintasi " + fifo.allocations.length + " batch. HPP: " + fifo.total_hpp);
 
-      // 4. Hitung alokasi FIFO per batch
-      for (let i = 0; i < allBatches.length && remainingToDeduct > 0; i++) {
-        const batch = allBatches[i];
-        const batchRemaining = Number(batch.remaining_qty);
-        const take = Math.min(batchRemaining, remainingToDeduct);
-
-        plannedAllocations.push({
-          batch_id: batch.purchase_detail_id,
+      return {
+        success: true,
+        salesId: salesId,
+        variantId: variantId,
+        totalQty: qtyNeeded,
+        allocations: fifo.allocations.map(a => ({
+          batch_id: a.batch_id,
           variant_id: variantId,
           item_ownership: "OWNED",
-          quantity: take,
-          selling_price: Number(sellingPrice) || 0,
-          hpp_unit: Number(batch.unit_cost) || 0,
-          subtotal: take * (Number(sellingPrice) || 0),
-          total_hpp: take * (Number(batch.unit_cost) || 0),
-          previous_remaining_qty: batchRemaining,
-          new_remaining_qty: batchRemaining - take
-        });
-
-        remainingToDeduct -= take;
-      }
-
-      // 5. Eksekusi pemotongan batch dengan Rollback Safety
-      const executedUpdates = [];
-      let stockValuesUpdated = false;
-      try {
-        plannedAllocations.forEach(alloc => {
-          DatabaseHelper.updateRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", alloc.batch_id, {
-            remaining_qty: alloc.new_remaining_qty
-          });
-          executedUpdates.push(alloc);
-        });
-
-        // 6. Update stok fisik & available stock
-        updateStockValues(variantId, {
-          owned_physical_stock: currentStock.owned_physical_stock - qtyNeeded
-        });
-        stockValuesUpdated = true;
-
-        // 7. Catat mutasi stok
-        const now = new Date();
-        const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
-        DatabaseHelper.insertRow("MUTASI_STOK", {
-          movement_id: movementId,
-          movement_date: now,
-          variant_id: variantId,
-          stock_category: "OWNED",
-          movement_type: "SALES_DISPATCH",
-          quantity: -qtyNeeded,
-          reference_type: "SALES",
-          reference_id: idempotencyKey || salesId,
-          notes: "Penjualan FIFO sales " + salesId + " (" + plannedAllocations.length + " batch terpakai)",
-          created_by: createdBy || "SYSTEM",
-          created_at: now
-        });
-
-        DatabaseHelper.logActivity(createdBy, "FIFO_DISPATCH_OWNED", "INVENTORY", salesId, "Pengurangan FIFO " + qtyNeeded + " unit varian " + variantId + " melintasi " + plannedAllocations.length + " batch.");
-
-        return {
-          success: true,
-          salesId: salesId,
-          variantId: variantId,
-          totalQty: qtyNeeded,
-          allocations: plannedAllocations
-        };
-
-      } catch (err) {
-        // ROLLBACK STATE: Kembalikan remaining_qty batch yang sudah terlanjur dipotong
-        executedUpdates.forEach(alloc => {
-          try {
-            DatabaseHelper.updateRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", alloc.batch_id, {
-              remaining_qty: alloc.previous_remaining_qty
-            });
-          } catch (rbErr) {
-            Logger.log("FATAL ROLLBACK ERROR pada batch " + alloc.batch_id + ": " + rbErr.message);
-          }
-        });
-        if (stockValuesUpdated) {
-          try {
-            updateStockValues(variantId, {
-              owned_physical_stock: currentStock.owned_physical_stock
-            });
-          } catch (stkErr) {
-            Logger.log("FATAL ROLLBACK ERROR pada STOK: " + stkErr.message);
-          }
-        }
-        throw new Error("Gagal mengeksekusi alokasi FIFO: " + err.message + ". Seluruh perubahan batch telah di-rollback.");
-      }
+          quantity: a.quantity,
+          selling_price: price,
+          hpp_unit: a.hpp_unit,
+          subtotal: a.quantity * price,
+          total_hpp: a.total_hpp,
+          previous_remaining_qty: a.previous_remaining_qty,
+          new_remaining_qty: a.new_remaining_qty
+        }))
+      };
     });
+  }
+
+  /**
+   * Membaca syarat bagi hasil khusus per lot konsinyasi.
+   * Prioritas: kolom vendor_share_unit / incentive_unit, lalu catatan lama
+   * berformat "[HAK_VENDOR:x][INSENTIF:y]" ATAU "[HAK_VENDOR:x;INSENTIF:y]".
+   */
+  /**
+   * Validasi & normalisasi syarat titip jual per lot (sesuai kesepakatan dengan penitip).
+   * Semua opsional: kosong = ikut syarat vendor.
+   *   vendor_share_unit : hak vendor tetap per unit (Rp)         -> toko mendapat sisa harga jual
+   *   incentive_unit    : komisi toko per unit (Rp atau %)       -> vendor mendapat sisa harga jual
+   *   fee_type          : FIXED_PER_UNIT | PERCENTAGE (untuk incentive_unit)
+   *   min_selling_price : harga jual minimum tanpa izin Owner (Rp)
+   */
+  function normalizeLotTermsInput(terms) {
+    const blank = v => v === undefined || v === null || String(v).trim() === "";
+    const asInt = (v, label) => {
+      const n = Number(v);
+      if (!isFinite(n) || n < 0 || !Number.isInteger(n)) throw new Error(label + " harus rupiah bulat dan tidak negatif.");
+      return n;
+    };
+    const out = { vendor_share_unit: "", incentive_unit: "", fee_type: "", min_selling_price: "" };
+    if (!blank(terms.vendor_share_unit)) {
+      const v = asInt(terms.vendor_share_unit, "Hak vendor per unit");
+      out.vendor_share_unit = v > 0 ? v : "";
+    }
+    if (!blank(terms.fee_type)) {
+      const ft = String(terms.fee_type).toUpperCase();
+      if (ft !== "FIXED_PER_UNIT" && ft !== "PERCENTAGE") throw new Error("Jenis komisi toko tidak valid: " + terms.fee_type);
+      out.fee_type = ft;
+    }
+    if (!blank(terms.incentive_unit)) {
+      const n = Number(terms.incentive_unit);
+      if (out.fee_type === "PERCENTAGE") {
+        if (!isFinite(n) || n < 0 || n > 100) throw new Error("Komisi toko (%) harus 0 - 100.");
+        out.incentive_unit = n;
+      } else {
+        out.incentive_unit = asInt(terms.incentive_unit, "Komisi toko per unit");
+      }
+    }
+    if (!blank(terms.min_selling_price)) {
+      const m = asInt(terms.min_selling_price, "Harga jual minimum");
+      out.min_selling_price = m > 0 ? m : "";
+    }
+    if (out.vendor_share_unit !== "" && out.fee_type === "PERCENTAGE") {
+      throw new Error("Lot dengan hak vendor tetap tidak memakai komisi persen. Pilih salah satu model kesepakatan.");
+    }
+    return out;
+  }
+
+  /** Syarat vendor (default kesepakatan di master vendor). set=false bila vendor belum punya syarat apa pun. */
+  function getVendorTerms(vendorRow) {
+    const blank = v => v === undefined || v === null || String(v).trim() === "";
+    const share = DatabaseHelper.num(vendorRow.fixed_vendor_share);
+    const feeSet = !blank(vendorRow.default_consignment_fee);
+    return {
+      set: share > 0 || feeSet,
+      share: share,
+      feeType: String(vendorRow.consignment_fee_type || "FIXED_PER_UNIT").toUpperCase(),
+      fee: feeSet ? DatabaseHelper.num(vendorRow.default_consignment_fee) : 0,
+      minPrice: DatabaseHelper.num(vendorRow.min_selling_price)
+    };
+  }
+
+  /**
+   * Syarat efektif untuk satu lot: syarat lot (bila diisi) menggantikan syarat vendor.
+   * Melempar error bila lot maupun vendor belum punya syarat (tidak ada nilai default tersembunyi).
+   */
+  function resolveEffectiveTerms(lot, vendorRow) {
+    const lt = getLotTerms(lot);
+    const vt = getVendorTerms(vendorRow);
+    if (lt.share !== null) {
+      // Komisi normal dipakai hanya untuk batas harga minimum default (share + komisi)
+      return { share: lt.share, feeType: "FIXED_PER_UNIT", fee: lt.fee !== null ? lt.fee : (vt.feeType === "PERCENTAGE" ? 0 : vt.fee), minPrice: lt.minPrice !== null ? lt.minPrice : 0, source: "LOT" };
+    }
+    if (lt.fee !== null) {
+      return { share: 0, feeType: lt.feeType || "FIXED_PER_UNIT", fee: lt.fee, minPrice: lt.minPrice !== null ? lt.minPrice : vt.minPrice, source: "LOT" };
+    }
+    if (!vt.set) {
+      throw new Error("Syarat titip jual untuk vendor " + (vendorRow.vendor_name || vendorRow.vendor_id) + " belum diatur (hak vendor tetap atau komisi toko). " +
+        "Atur di master vendor atau pada lot barang titipan (" + (lot.consignment_lot_id || "") + ") sesuai kesepakatan.");
+    }
+    return { share: vt.share, feeType: vt.feeType, fee: vt.fee, minPrice: lt.minPrice !== null ? lt.minPrice : vt.minPrice, source: "VENDOR" };
+  }
+
+  /**
+   * Mengubah syarat titip jual sebuah lot (hanya Owner). Berlaku untuk penjualan BERIKUTNYA dari sisa lot;
+   * penjualan yang sudah tercatat tidak berubah. Perubahan dicatat di log aktivitas.
+   */
+  function updateConsignmentLotTerms(lotId, terms, callerToken) {
+    const caller = AuthService.requireOwner(callerToken);
+    return DatabaseHelper.withLock(30000, function() {
+      const lot = DatabaseHelper.getRowByPk("BATCH_KONSINYASI", "consignment_lot_id", lotId);
+      if (!lot) throw new Error("Lot konsinyasi " + lotId + " tidak ditemukan.");
+      const t = normalizeLotTermsInput(terms || {});
+      const before = { vendor_share_unit: lot.vendor_share_unit, incentive_unit: lot.incentive_unit, fee_type: lot.fee_type, min_selling_price: lot.min_selling_price };
+      DatabaseHelper.updateRowByPk("BATCH_KONSINYASI", "consignment_lot_id", lotId, Object.assign({}, t, { updated_at: new Date() }));
+      const after = DatabaseHelper.getRowByPk("BATCH_KONSINYASI", "consignment_lot_id", lotId);
+      const vendorRow = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", lot.vendor_id) || { vendor_id: lot.vendor_id };
+      const effective = resolveEffectiveTerms(after, vendorRow);
+      DatabaseHelper.logActivity(caller.username, "UPDATE_LOT_TERMS", "INVENTORY", lotId,
+        "Syarat lot diubah. Sebelum: " + JSON.stringify(before) + " | Sesudah: " + JSON.stringify(t) + (terms && terms.reason ? " | Alasan: " + terms.reason : ""));
+      return { success: true, lot_id: lotId, terms: t, effective_terms: effective };
+    });
+  }
+
+  function getLotTerms(lot) {
+    let share = null;
+    let fee = null;
+    if (lot.vendor_share_unit !== "" && lot.vendor_share_unit !== undefined && lot.vendor_share_unit !== null && isFinite(Number(lot.vendor_share_unit)) && Number(lot.vendor_share_unit) > 0) {
+      share = Number(lot.vendor_share_unit);
+    }
+    if (lot.incentive_unit !== "" && lot.incentive_unit !== undefined && lot.incentive_unit !== null && isFinite(Number(lot.incentive_unit)) && Number(lot.incentive_unit) >= 0) {
+      fee = Number(lot.incentive_unit);
+    }
+    const text = String(lot.reference_id || "");
+    if (share === null) {
+      const m = text.match(/HAK_VENDOR\s*:\s*(\d+)/i);
+      if (m && Number(m[1]) > 0) share = Number(m[1]);
+    }
+    if (fee === null) {
+      const m = text.match(/INSENTIF\s*:\s*(\d+)/i);
+      if (m) fee = Number(m[1]);
+    }
+    const ft = String(lot.fee_type || "").toUpperCase();
+    const minP = Number(lot.min_selling_price);
+    return {
+      share: share,
+      fee: fee,
+      feeType: ft === "PERCENTAGE" || ft === "FIXED_PER_UNIT" ? ft : null,
+      minPrice: lot.min_selling_price !== "" && lot.min_selling_price !== undefined && lot.min_selling_price !== null && isFinite(minP) && minP > 0 ? minP : null
+    };
+  }
+
+  /**
+   * RUMUS RESMI BAGI HASIL TITIP JUAL (per unit). Selalu: vendor + toko = harga jual, keduanya >= 0.
+   *
+   * terms = { share (hak pokok vendor, 0 = tidak ada), feeType ("FIXED_PER_UNIT"|"PERCENTAGE"),
+   *           fee (nominal atau persen), minPrice (batas minimum tanpa izin Owner, 0 = otomatis) }
+   *
+   * A. Vendor dengan hak pokok (share > 0):
+   *    - harga <  share            : DITOLAK selalu (hak pokok vendor tidak boleh dipotong).
+   *    - share <= harga < minimum  : hanya dengan izin Owner; potongan harga ditanggung toko.
+   *    - vendor = share, toko = harga - share (fungsi kontinu, tanpa lompatan).
+   * B. Vendor komisi murni (share = 0): toko = komisi (nominal / persen), vendor = harga - komisi.
+   */
+  function computeConsignmentSplit(price, terms, allowBelowMinPrice, vendorLabel) {
+    const p = Math.round(DatabaseHelper.num(price));
+    if (p < 0) throw new Error("Harga jual tidak valid.");
+    const share = Math.max(0, DatabaseHelper.num(terms.share));
+    const feeType = String(terms.feeType || "FIXED_PER_UNIT").toUpperCase();
+    const feeValue = Math.max(0, DatabaseHelper.num(terms.fee));
+    const fee = feeType === "PERCENTAGE" ? Math.round(p * feeValue / 100) : Math.round(feeValue);
+    const label = vendorLabel || "vendor";
+    const fmt = n => "Rp" + Number(n).toLocaleString("id-ID");
+
+    if (share > 0) {
+      // Hak pokok vendor adalah batas bawah mutlak (tidak bisa dilewati, termasuk oleh Owner).
+      if (p < share) {
+        throw new Error("Transaksi titip jual ditolak: Harga jual (" + fmt(p) + ") tidak boleh lebih rendah dari hak pokok vendor " + label + " (" + fmt(share) + ").");
+      }
+      const minPrice = DatabaseHelper.num(terms.minPrice) > 0 ? DatabaseHelper.num(terms.minPrice) : share + fee;
+      if (p < minPrice && !allowBelowMinPrice) {
+        throw new Error("Transaksi titip jual ditolak: Harga jual negosiasi (" + fmt(p) + ") berada di bawah batas minimum kesepakatan vendor " + label + " (" + fmt(minPrice) + "). Hak vendor: " + fmt(share) + ", Insentif CrocsCircle normal: " + fmt(fee) + ". Diperlukan otorisasi Owner (potongan harga ditanggung toko).");
+      }
+      // Kontinu: vendor selalu menerima hak pokoknya, toko menerima sisa harga.
+      return { vendor: share, store: p - share };
+    }
+
+    if (fee > p) {
+      throw new Error("Transaksi titip jual ditolak: Harga jual (" + fmt(p) + ") lebih kecil dari komisi toko " + label + " (" + fmt(fee) + ").");
+    }
+    const minPrice = DatabaseHelper.num(terms.minPrice);
+    if (minPrice > 0 && p < minPrice && !allowBelowMinPrice) {
+      const vendorFloor = minPrice - fee;
+      throw new Error("Transaksi titip jual ditolak: Harga jual (" + fmt(p) + ") " +
+        (p - fee < vendorFloor && p < vendorFloor ? "lebih rendah dari hak pokok vendor (" + fmt(vendorFloor) + ") dan " : "") +
+        "berada di bawah batas minimum kesepakatan vendor " + label + " (" + fmt(minPrice) + "). Diperlukan otorisasi Owner.");
+    }
+    return { vendor: p - fee, store: fee };
   }
 
   /**
@@ -379,27 +658,23 @@ const InventoryService = (function() {
         throw new Error("vendorId wajib disertakan pada pemotongan barang konsinyasi.");
       }
 
-      // 1. Cek Idempotency
       if (idempotencyKey) {
-        const existing = DatabaseHelper.getAllRows("MUTASI_STOK", m => String(m.reference_id) === String(idempotencyKey));
+        const existing = DatabaseHelper.getAllRows("MUTASI_STOK", m => String(m.reference_id) === String(idempotencyKey) && m.movement_type === "SALES_DISPATCH");
         if (existing.length > 0) {
-          return { success: true, idempotentReplay: true, allocations: [] };
+          throw new Error("Kunci idempotensi " + idempotencyKey + " sudah pernah dipakai untuk pemotongan stok. Gunakan kunci baru.");
         }
       }
 
-      // 2. Ambil vendor info
       const vendorRow = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", vendorId);
-      const vendorName = vendorRow ? vendorRow.vendor_name : vendorId;
+      if (!vendorRow) throw new Error("Vendor '" + vendorId + "' tidak ditemukan.");
+      const vendorName = vendorRow.vendor_name || vendorId;
 
-      // 3. Validasi Ketersediaan Stok Konsinyasi Spesifik Vendor dari BATCH_KONSINYASI
       const activeLots = DatabaseHelper.getAllRows("BATCH_KONSINYASI", lot =>
         String(lot.vendor_id) === String(vendorId) &&
         String(lot.variant_id) === String(variantId) &&
-        Number(lot.remaining_qty) > 0 &&
-        (lot.status === "ACTIVE" || lot.status === "active" || !lot.status)
+        DatabaseHelper.num(lot.remaining_qty) > 0 &&
+        (String(lot.status || "ACTIVE").toUpperCase() === "ACTIVE")
       );
-
-      // Urutkan FIFO berdasarkan received_date / consignment_lot_id
       activeLots.sort((a, b) => {
         const dateA = a.received_date ? new Date(a.received_date).getTime() : 0;
         const dateB = b.received_date ? new Date(b.received_date).getTime() : 0;
@@ -407,192 +682,95 @@ const InventoryService = (function() {
         return (a._rowIndex || 0) - (b._rowIndex || 0);
       });
 
-      const totalVendorAvailable = activeLots.reduce((sum, l) => sum + Number(l.remaining_qty), 0);
+      const totalVendorAvailable = activeLots.reduce((sum, l) => sum + DatabaseHelper.num(l.remaining_qty), 0);
       if (totalVendorAvailable < qtyNeeded) {
         throw new Error("Stok konsinyasi untuk vendor " + vendorName + " tidak mencukupi untuk varian " + variantId + ". Tersedia: " + totalVendorAvailable + " unit, Diminta: " + qtyNeeded + " unit.");
       }
 
-      // 4. Validasi Global Physical Stock (Konsinyasi)
       const currentStock = getStock(variantId);
       if (currentStock.consignment_available_stock < qtyNeeded) {
         throw new Error("Stok titipan vendor global tidak mencukupi untuk varian " + variantId + ". Tersedia: " + currentStock.consignment_available_stock + ", Diminta: " + qtyNeeded);
       }
 
-      // 5. Hitung hak vendor & insentif CrocsCircle
-      const feeType = vendorRow ? vendorRow.consignment_fee_type : "FIXED_PER_UNIT";
-      const feeValue = vendorRow ? Number(vendorRow.default_consignment_fee) : 10000;
-      const fixedShare = vendorRow && vendorRow.fixed_vendor_share ? Number(vendorRow.fixed_vendor_share) : 0;
-      const minPrice = vendorRow && vendorRow.min_selling_price ? Number(vendorRow.min_selling_price) : (fixedShare + feeValue);
+      const price = DatabaseHelper.num(sellingPrice);
 
-      const price = Number(sellingPrice) || 0;
-
-      // VALIDASI NEGOSIASI HARGA VENDOR:
-      // 1. Jika harga jual di bawah hak pokok vendor:
-      // Diizinkan hanya jika ada otorisasi Owner (allowBelowMinPrice === true): laba toko dikunci, sisa harga disetor ke vendor
-      if (fixedShare > 0 && price < fixedShare && !allowBelowMinPrice) {
-        throw new Error("Transaksi titip jual ditolak: Harga jual negosiasi (Rp" + price.toLocaleString("id-ID") + ") lebih rendah dari hak pokok vendor (Rp" + fixedShare.toLocaleString("id-ID") + "). Diperlukan otorisasi Owner untuk menyetujui penyesuaian setoran vendor.");
-      }
-
-      // 2. Jika harga jual di bawah batas minimum pemenuhan hak vendor + insentif CrocsCircle: DITOLAK
-      // Kecuali jika ada otorisasi khusus Owner yang sah (allowBelowMinPrice === true)
-      if (minPrice > 0 && price < minPrice && !allowBelowMinPrice) {
-        throw new Error("Transaksi titip jual ditolak: Harga jual negosiasi (Rp" + price.toLocaleString("id-ID") + ") berada di bawah batas minimum kesepakatan vendor " + vendorName + " (Rp" + minPrice.toLocaleString("id-ID") + "). Hak vendor: Rp" + fixedShare.toLocaleString("id-ID") + ", Insentif CrocsCircle: Rp" + feeValue.toLocaleString("id-ID") + ". Transaksi di bawah batas minimum memerlukan persetujuan khusus Owner.");
-      }
-
-      let vendorPayablePerUnit = fixedShare > 0 ? fixedShare : 0;
-      let incentivePerUnit = feeValue;
-
-      if (fixedShare > 0) {
-        if (price < fixedShare && allowBelowMinPrice) {
-          // Otorisasi Nego Khusus: Insentif CrocsCircle dikunci aman (feeValue), potongan harga ditanggung hak vendor
-          incentivePerUnit = feeValue;
-          vendorPayablePerUnit = Math.max(0, price - feeValue);
-        } else {
-          // Model Fixed Guaranteed Share standar:
-          vendorPayablePerUnit = fixedShare;
-          incentivePerUnit = price - fixedShare;
-        }
-      } else {
-        if (feeType === "PERCENTAGE") {
-          incentivePerUnit = Math.round(price * (feeValue / 100));
-        }
-        vendorPayablePerUnit = Math.max(0, price - incentivePerUnit);
-      }
-
-      // 6. Alokasi FIFO Lot Konsinyasi
       let remainingToDeduct = qtyNeeded;
       const plannedLotUpdates = [];
       const plannedAllocations = [];
 
       for (let i = 0; i < activeLots.length && remainingToDeduct > 0; i++) {
         const lot = activeLots[i];
-        const lotRemaining = Number(lot.remaining_qty);
+        const lotRemaining = DatabaseHelper.num(lot.remaining_qty);
         const take = Math.min(lotRemaining, remainingToDeduct);
         const newRem = lotRemaining - take;
 
+        // Syarat khusus lot (kesepakatan per penitipan) menggantikan syarat vendor
+        const terms = resolveEffectiveTerms(lot, vendorRow);
+        const split = computeConsignmentSplit(price, terms, allowBelowMinPrice, vendorName);
+
         plannedLotUpdates.push({
           lot_id: lot.consignment_lot_id,
-          previous_remaining_qty: lotRemaining,
           new_remaining_qty: newRem,
-          previous_status: lot.status || "ACTIVE",
           new_status: newRem === 0 ? "EXHAUSTED" : "ACTIVE"
         });
-
-        let lotVendorPayable = vendorPayablePerUnit;
-        let lotIncentive = incentivePerUnit;
-
-        // Dukungan Hak Vendor & Insentif yang Di-adjust Khusus per Lot (di-encode di reference_id)
-        if (lot.reference_id && typeof lot.reference_id === "string") {
-          const matchShare = lot.reference_id.match(/\[HAK_VENDOR:(\d+)\]/i);
-          const matchFee = lot.reference_id.match(/\[INSENTIF:(\d+)\]/i);
-          if (matchShare) {
-            const lotFixedShare = Number(matchShare[1]);
-            const lotFee = matchFee ? Number(matchFee[1]) : 10000;
-            if (price < lotFixedShare && allowBelowMinPrice) {
-              // Nego di bawah hak vendor dengan izin Owner: kunci insentif toko, sesuaikan setoran vendor
-              lotIncentive = lotFee;
-              lotVendorPayable = Math.max(0, price - lotFee);
-            } else {
-              lotVendorPayable = lotFixedShare;
-              lotIncentive = Math.max(0, price - lotVendorPayable);
-            }
-          } else if (matchFee) {
-            lotIncentive = Number(matchFee[1]);
-            lotVendorPayable = Math.max(0, price - lotIncentive);
-          }
-        }
 
         plannedAllocations.push({
           item_ownership: "CONSIGNMENT",
           vendor_id: vendorId,
-          batch_id: lot.consignment_lot_id, // Lot ID recorded in batch_id
+          batch_id: lot.consignment_lot_id,
           quantity: take,
           selling_price: price,
-          hpp_unit: 0, // CrocsCircle HPP = 0
-          vendor_payable_unit: lotVendorPayable,
-          crocs_incentive_unit: lotIncentive,
+          hpp_unit: 0,
+          vendor_payable_unit: split.vendor,
+          crocs_incentive_unit: split.store,
           subtotal: take * price,
           total_hpp: 0,
-          total_vendor_payable: take * lotVendorPayable,
-          total_crocs_incentive: take * lotIncentive,
+          total_vendor_payable: take * split.vendor,
+          total_crocs_incentive: take * split.store,
           vendor_paid_amount: 0,
-          vendor_remaining_payable: take * lotVendorPayable,
+          vendor_remaining_payable: take * split.vendor,
           settlement_status: "UNPAID"
         });
 
         remainingToDeduct -= take;
       }
 
-      // 7. Eksekusi pemotongan lot dengan Rollback Safety
-      const executedLotUpdates = [];
-      let stockValuesUpdated = false;
-      try {
-        plannedLotUpdates.forEach(u => {
-          DatabaseHelper.updateRowByPk("BATCH_KONSINYASI", "consignment_lot_id", u.lot_id, {
-            remaining_qty: u.new_remaining_qty,
-            status: u.new_status
-          });
-          executedLotUpdates.push(u);
+      plannedLotUpdates.forEach(u => {
+        DatabaseHelper.updateRowByPk("BATCH_KONSINYASI", "consignment_lot_id", u.lot_id, {
+          remaining_qty: u.new_remaining_qty,
+          status: u.new_status
         });
+      });
+      updateStockValues(variantId, {
+        consignment_physical_stock: currentStock.consignment_physical_stock - qtyNeeded
+      });
 
-        // Update stok fisik konsinyasi
-        updateStockValues(variantId, {
-          consignment_physical_stock: currentStock.consignment_physical_stock - qtyNeeded
-        });
-        stockValuesUpdated = true;
+      const now = new Date();
+      DatabaseHelper.insertRow("MUTASI_STOK", {
+        movement_id: DatabaseHelper.newId("MOV", now),
+        movement_date: now,
+        variant_id: variantId,
+        stock_category: "CONSIGNMENT",
+        movement_type: "SALES_DISPATCH",
+        quantity: -qtyNeeded,
+        reference_type: "SALES",
+        reference_id: idempotencyKey || salesId,
+        notes: "Penjualan konsinyasi vendor " + vendorId + " pada sales " + salesId + " (" + plannedAllocations.length + " lot terpakai: " + plannedLotUpdates.map(u => u.lot_id).join(", ") + ")",
+        created_by: createdBy || "SYSTEM",
+        created_at: now
+      });
 
-        // Catat mutasi stok
-        const now = new Date();
-        const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
-        DatabaseHelper.insertRow("MUTASI_STOK", {
-          movement_id: movementId,
-          movement_date: now,
-          variant_id: variantId,
-          stock_category: "CONSIGNMENT",
-          movement_type: "SALES_DISPATCH",
-          quantity: -qtyNeeded,
-          reference_type: "SALES",
-          reference_id: idempotencyKey || salesId,
-          notes: "Penjualan konsinyasi vendor " + vendorId + " pada sales " + salesId + " (" + plannedAllocations.length + " lot terpakai: " + plannedLotUpdates.map(u => u.lot_id).join(", ") + ")",
-          created_by: createdBy || "SYSTEM",
-          created_at: now
-        });
+      const totalPayableAll = plannedAllocations.reduce((sum, a) => sum + a.total_vendor_payable, 0);
+      const totalIncentiveAll = plannedAllocations.reduce((sum, a) => sum + a.total_crocs_incentive, 0);
+      DatabaseHelper.logActivity(createdBy, "CONSIGNMENT_DISPATCH", "INVENTORY", salesId, "Penjualan konsinyasi " + qtyNeeded + " unit vendor " + vendorId + " (" + plannedAllocations.length + " lot). Hak vendor: " + totalPayableAll + ", Insentif Crocs: " + totalIncentiveAll);
 
-        const totalPayableAll = plannedAllocations.reduce((sum, a) => sum + a.total_vendor_payable, 0);
-        const totalIncentiveAll = plannedAllocations.reduce((sum, a) => sum + a.total_crocs_incentive, 0);
-        DatabaseHelper.logActivity(createdBy, "CONSIGNMENT_DISPATCH", "INVENTORY", salesId, "Penjualan konsinyasi " + qtyNeeded + " unit vendor " + vendorId + " (" + plannedAllocations.length + " lot). Hak vendor: " + totalPayableAll + ", Insentif Crocs: " + totalIncentiveAll);
-
-        return {
-          success: true,
-          salesId: salesId,
-          variantId: variantId,
-          totalQty: qtyNeeded,
-          allocations: plannedAllocations
-        };
-
-      } catch (err) {
-        // Rollback state
-        executedLotUpdates.forEach(u => {
-          try {
-            DatabaseHelper.updateRowByPk("BATCH_KONSINYASI", "consignment_lot_id", u.lot_id, {
-              remaining_qty: u.previous_remaining_qty,
-              status: u.previous_status
-            });
-          } catch (rbErr) {
-            Logger.log("FATAL ROLLBACK ERROR pada lot konsinyasi " + u.lot_id + ": " + rbErr.message);
-          }
-        });
-        if (stockValuesUpdated) {
-          try {
-            updateStockValues(variantId, {
-              consignment_physical_stock: currentStock.consignment_physical_stock
-            });
-          } catch (stkErr) {
-            Logger.log("FATAL ROLLBACK ERROR pada STOK konsinyasi: " + stkErr.message);
-          }
-        }
-        throw new Error("Gagal mengeksekusi alokasi lot konsinyasi: " + err.message + ". Seluruh perubahan lot telah di-rollback.");
-      }
+      return {
+        success: true,
+        salesId: salesId,
+        variantId: variantId,
+        totalQty: qtyNeeded,
+        allocations: plannedAllocations
+      };
     });
   }
 
@@ -623,7 +801,7 @@ const InventoryService = (function() {
       }
 
       const now = new Date();
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const movementId = DatabaseHelper.newId("MOV", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -663,7 +841,7 @@ const InventoryService = (function() {
       }
 
       const now = new Date();
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const movementId = DatabaseHelper.newId("MOV", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -683,32 +861,40 @@ const InventoryService = (function() {
   }
 
   /**
-   * Penyerahan Barang PO kepada Pelanggan (Fulfillment)
-   * Mengurangi stok fisik dan stok reservasi secara bersamaan.
+   * Penyerahan Barang PO kepada Pelanggan (Fulfillment) — HANYA stok milik sendiri (OWNED).
+   * Memotong batch FIFO (HPP aktual), mengurangi stok fisik, dan melepas reservasi milik PO ini saja.
+   *
+   * @param {number} [reservedQtyOfThisPo] Jumlah unit yang sebelumnya di-booking oleh PO ini (default = quantity).
+   * @return {Object} { success, fulfilledQty, total_hpp, allocations }
    */
-  function fulfillReservedStock(poId, variantId, quantity, stockCategory, createdBy) {
+  function fulfillReservedStock(poId, variantId, quantity, stockCategory, createdBy, reservedQtyOfThisPo, preferredBatchId) {
     return DatabaseHelper.withLock(30000, function() {
       const qty = parseInt(quantity, 10);
       if (isNaN(qty) || qty <= 0) throw new Error("Kuantitas serah PO harus positif.");
       const category = (stockCategory || "OWNED").toUpperCase();
+      if (category !== "OWNED") {
+        throw new Error("Penyerahan PO dari stok titipan vendor tidak didukung: hak vendor tidak akan tercatat. Gunakan transaksi kasir untuk barang titipan.");
+      }
+      const reservedQty = reservedQtyOfThisPo === undefined ? qty : Math.max(0, Math.min(qty, parseInt(reservedQtyOfThisPo, 10) || 0));
 
       const current = getStock(variantId);
-      if (category === "OWNED") {
-        updateStockValues(variantId, {
-          owned_physical_stock: Math.max(0, current.owned_physical_stock - qty),
-          owned_reserved_stock: Math.max(0, current.owned_reserved_stock - qty)
-        });
-      } else {
-        updateStockValues(variantId, {
-          consignment_physical_stock: Math.max(0, current.consignment_physical_stock - qty),
-          consignment_reserved_stock: Math.max(0, current.consignment_reserved_stock - qty)
-        });
+      if (current.owned_reserved_stock < reservedQty) {
+        throw new Error("Data reservasi tidak konsisten: reservasi tercatat " + current.owned_reserved_stock + " unit, PO ini membutuhkan " + reservedQty + " unit.");
+      }
+      const unreservedNeeded = qty - reservedQty;
+      if (unreservedNeeded > current.owned_available_stock) {
+        throw new Error("Stok siap jual tidak mencukupi untuk menyerahkan PO " + poId + ". Dibutuhkan tambahan " + unreservedNeeded + " unit, tersedia " + current.owned_available_stock + " unit.");
       }
 
+      const fifo = consumeBatchesFIFO(variantId, qty, preferredBatchId);
+      updateStockValues(variantId, {
+        owned_physical_stock: current.owned_physical_stock - qty,
+        owned_reserved_stock: current.owned_reserved_stock - reservedQty
+      });
+
       const now = new Date();
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
       DatabaseHelper.insertRow("MUTASI_STOK", {
-        movement_id: movementId,
+        movement_id: DatabaseHelper.newId("MOV", now),
         movement_date: now,
         variant_id: variantId,
         stock_category: category,
@@ -716,32 +902,39 @@ const InventoryService = (function() {
         quantity: -qty,
         reference_type: "PRE_ORDER",
         reference_id: poId,
-        notes: "Penyerahan barang pesanan PO " + poId + " kepada customer",
+        notes: "Penyerahan barang pesanan PO " + poId + " kepada customer (" + (preferredBatchId ? "batch dipilih" : "FIFO") + " " + fifo.allocations.length + " batch, HPP " + fifo.total_hpp +
+          "; batch: " + fifo.allocations.map(a => a.batch_id + " x" + a.quantity).join(", ") + ")",
         created_by: createdBy || "SYSTEM",
-        created_at: now
+        created_at: now,
+        value_amount: -fifo.total_hpp
       });
 
-      return { success: true, poId: poId, variantId: variantId, fulfilledQty: qty };
+      return { success: true, poId: poId, variantId: variantId, fulfilledQty: qty, total_hpp: fifo.total_hpp, allocations: fifo.allocations };
     });
   }
 
   /**
    * Retur Barang Milik Sendiri ke Batch Pembelian Asal
+   * @param {number} [costToRestore] Nilai HPP (rupiah) yang dikembalikan ke batch. Default qty x unit_cost.
    */
-  function returnOwnedStockToBatch(salesId, variantId, batchId, quantity, reason, createdBy) {
+  function returnOwnedStockToBatch(salesId, variantId, batchId, quantity, reason, createdBy, costToRestore) {
     return DatabaseHelper.withLock(30000, function() {
       const qty = parseInt(quantity, 10);
       if (isNaN(qty) || qty <= 0) throw new Error("Kuantitas retur harus positif.");
 
-      // 1. Ambil data batch asal
       const batch = DatabaseHelper.getRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", batchId);
       if (!batch) {
         throw new Error("Batch pembelian asal " + batchId + " tidak ditemukan.");
       }
 
-      const newRemaining = (Number(batch.remaining_qty) || 0) + qty;
+      const restoreCost = (costToRestore === undefined || costToRestore === null)
+        ? Math.round(qty * DatabaseHelper.num(batch.unit_cost))
+        : Math.round(DatabaseHelper.num(costToRestore));
+      const newRemaining = DatabaseHelper.num(batch.remaining_qty) + qty;
+      const newRemainingCost = batchRemainingCost(batch) + restoreCost;
       DatabaseHelper.updateRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", batchId, {
-        remaining_qty: newRemaining
+        remaining_qty: newRemaining,
+        remaining_cost: newRemainingCost
       });
 
       // 2. Tambah stok fisik kembali
@@ -752,7 +945,7 @@ const InventoryService = (function() {
 
       // 3. Catat mutasi retur
       const now = new Date();
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const movementId = DatabaseHelper.newId("MOV", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -803,7 +996,7 @@ const InventoryService = (function() {
 
       // 3. Catat mutasi retur
       const now = new Date();
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const movementId = DatabaseHelper.newId("MOV", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -843,29 +1036,102 @@ const InventoryService = (function() {
   }
 
   /**
-   * Penyesuaian Stok Manual (Opname Fisik) dengan Audit Trail Wajib
+   * Penyesuaian Stok Manual (Opname Fisik) dengan Audit Trail Wajib.
+   *
+   * OWNED:
+   *   - Penambahan (+): membentuk batch FIFO baru dengan biaya per unit (unitCost; default biaya batch terakhir
+   *     atau reference_hpp). Nilai temuan dicatat sebagai pengurang HPP (value_amount positif).
+   *   - Pengurangan (-): memotong batch FIFO tertua; nilai barang hilang dicatat sebagai kerugian persediaan
+   *     (value_amount negatif) yang masuk ke HPP bulan berjalan.
+   * CONSIGNMENT (wajib vendorId):
+   *   - Penambahan memakai receiveConsignmentStock (lot baru).
+   *   - Pengurangan memotong lot vendor tertua (barang dikembalikan/diambil vendor). Tidak ada dampak laba.
    */
-  function adjustStock(variantId, stockCategory, adjustmentQty, reason, createdBy) {
+  function adjustStock(variantId, stockCategory, adjustmentQty, reason, createdBy, options) {
     return DatabaseHelper.withLock(30000, function() {
+      const opts = options || {};
       const adj = parseInt(adjustmentQty, 10);
       if (isNaN(adj) || adj === 0) throw new Error("Nominal penyesuaian stok tidak boleh nol.");
-      if (!reason || reason.trim().length < 5) throw new Error("Alasan penyesuaian stok wajib diisi minimal 5 karakter.");
+      if (!reason || String(reason).trim().length < 5) throw new Error("Alasan penyesuaian stok wajib diisi minimal 5 karakter.");
+
+      const now = new Date();
+      if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
+        ClosingService.assertPeriodOpenForTransaction(now);
+      }
 
       const category = (stockCategory || "OWNED").toUpperCase();
       const current = getStock(variantId);
+      const movementId = DatabaseHelper.newId("MOV", now);
+      let valueAmount = 0;
 
       if (category === "OWNED") {
-        const newPhys = current.owned_physical_stock + adj;
-        if (newPhys < 0) throw new Error("Penyesuaian ditolak: Stok fisik tidak boleh menjadi negatif.");
-        updateStockValues(variantId, { owned_physical_stock: newPhys });
+        if (adj > 0) {
+          let unitCost = opts.unitCost !== undefined && opts.unitCost !== "" ? DatabaseHelper.num(opts.unitCost, -1) : -1;
+          if (unitCost < 0) {
+            const prev = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", b => String(b.variant_id) === String(variantId));
+            if (prev.length > 0) unitCost = DatabaseHelper.num(prev[prev.length - 1].unit_cost);
+            else {
+              const v = DatabaseHelper.getRowByPk("VARIAN_PRODUK", "variant_id", variantId);
+              unitCost = v ? DatabaseHelper.num(v.reference_hpp) : 0;
+            }
+          }
+          if (!(unitCost > 0)) {
+            throw new Error("Biaya per unit wajib diisi untuk penambahan stok sendiri (tidak ada riwayat modal untuk varian ini).");
+          }
+          const totalCost = Math.round(unitCost * adj);
+          DatabaseHelper.insertRow("DETAIL_PEMBELIAN", {
+            purchase_detail_id: DatabaseHelper.newId("PURD-ADJ", now),
+            purchase_id: "ADJ-" + movementId,
+            variant_id: variantId,
+            quantity: adj,
+            remaining_qty: adj,
+            base_unit_cost: unitCost,
+            vendor_incentive: 0,
+            shipping_cost_allocation: 0,
+            unit_cost: totalCost / adj,
+            subtotal: totalCost,
+            remaining_cost: totalCost
+          });
+          updateStockValues(variantId, { owned_physical_stock: current.owned_physical_stock + adj });
+          valueAmount = totalCost;
+        } else {
+          const qty = -adj;
+          if (qty > current.owned_available_stock) {
+            throw new Error("Penyesuaian ditolak: Stok siap jual hanya " + current.owned_available_stock + " unit (stok yang di-booking PO tidak dapat dikurangi).");
+          }
+          const fifo = consumeBatchesFIFO(variantId, qty);
+          updateStockValues(variantId, { owned_physical_stock: current.owned_physical_stock - qty });
+          valueAmount = -fifo.total_hpp;
+        }
       } else {
-        const newPhys = current.consignment_physical_stock + adj;
-        if (newPhys < 0) throw new Error("Penyesuaian ditolak: Stok konsinyasi tidak boleh menjadi negatif.");
-        updateStockValues(variantId, { consignment_physical_stock: newPhys });
+        const vendorId = opts.vendorId;
+        if (!vendorId) throw new Error("vendorId wajib diisi untuk penyesuaian stok titipan vendor.");
+        if (adj > 0) {
+          return receiveConsignmentStock(vendorId, variantId, adj, reason, createdBy);
+        }
+        let qty = -adj;
+        if (qty > current.consignment_available_stock) {
+          throw new Error("Penyesuaian ditolak: Stok titipan siap jual hanya " + current.consignment_available_stock + " unit.");
+        }
+        const lots = DatabaseHelper.getAllRows("BATCH_KONSINYASI", l =>
+          String(l.vendor_id) === String(vendorId) && String(l.variant_id) === String(variantId) && DatabaseHelper.num(l.remaining_qty) > 0
+        ).sort((a, b) => (a._rowIndex || 0) - (b._rowIndex || 0));
+        const avail = lots.reduce((s, l) => s + DatabaseHelper.num(l.remaining_qty), 0);
+        if (avail < qty) throw new Error("Penyesuaian ditolak: Lot vendor " + vendorId + " hanya berisi " + avail + " unit.");
+        lots.forEach(l => {
+          if (qty <= 0) return;
+          const rem = DatabaseHelper.num(l.remaining_qty);
+          const take = Math.min(rem, qty);
+          DatabaseHelper.updateRowByPk("BATCH_KONSINYASI", "consignment_lot_id", l.consignment_lot_id, {
+            remaining_qty: rem - take,
+            status: rem - take === 0 ? "EXHAUSTED" : l.status || "ACTIVE",
+            updated_at: now
+          });
+          qty -= take;
+        });
+        updateStockValues(variantId, { consignment_physical_stock: current.consignment_physical_stock + adj });
       }
 
-      const now = new Date();
-      const movementId = "MOV-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: movementId,
         movement_date: now,
@@ -877,12 +1143,13 @@ const InventoryService = (function() {
         reference_id: movementId,
         notes: reason,
         created_by: createdBy || "SYSTEM",
-        created_at: now
+        created_at: now,
+        value_amount: valueAmount
       });
 
-      DatabaseHelper.logActivity(createdBy, "STOCK_ADJUSTMENT", "INVENTORY", variantId, "Penyesuaian stok " + (adj > 0 ? "+" : "") + adj + " (" + category + "). Alasan: " + reason);
+      DatabaseHelper.logActivity(createdBy, "STOCK_ADJUSTMENT", "INVENTORY", variantId, "Penyesuaian stok " + (adj > 0 ? "+" : "") + adj + " (" + category + "). Nilai: " + valueAmount + ". Alasan: " + reason);
 
-      return { success: true, variantId: variantId, adjustment: adj, category: category };
+      return { success: true, variantId: variantId, adjustment: adj, category: category, value_amount: valueAmount };
     });
   }
 
@@ -944,7 +1211,7 @@ const InventoryService = (function() {
           DatabaseHelper.insertRow("BATCH_KONSINYASI", legacyLot);
 
           // Catat log audit mutasi
-          const movementId = "MOV-MIG-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+          const movementId = DatabaseHelper.newId("MOV-MIG", now);
           DatabaseHelper.insertRow("MUTASI_STOK", {
             movement_id: movementId,
             movement_date: now,
@@ -1054,14 +1321,20 @@ const InventoryService = (function() {
         }
       });
 
-      const shippingCost = parseFloat(purchaseData.shipping_cost) || 0;
+      const shippingCost = DatabaseHelper.num(purchaseData.shipping_cost);
+      if (shippingCost < 0) throw new Error("Ongkir supplier tidak boleh negatif.");
 
+      // Total tagihan supplier = Σ qty x (harga dasar + insentif vendor) + ongkir.
+      // Sama persis dengan total biaya perolehan yang masuk ke batch FIFO (HPP).
       let subtotal = 0;
-      items.forEach(function(item) {
+      items.forEach(function(item, idx) {
         const qty = parseInt(item.quantity, 10);
-        const baseCost = parseFloat(item.base_unit_cost) || 0;
-        subtotal += qty * baseCost;
+        const baseCost = DatabaseHelper.num(item.base_unit_cost);
+        const incentive = DatabaseHelper.num(item.vendor_incentive);
+        if (baseCost < 0 || incentive < 0) throw new Error("Harga dasar / insentif item ke-" + (idx + 1) + " tidak boleh negatif.");
+        subtotal += qty * (baseCost + incentive);
       });
+      subtotal = Math.round(subtotal);
       const totalPurchase = subtotal + shippingCost;
 
       const now = new Date();
@@ -1072,7 +1345,13 @@ const InventoryService = (function() {
       }
 
       const dateStr = Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss");
-      const purchase_id = "PUR-" + dateStr + "-" + Math.floor(Math.random() * 900 + 100);
+      let purchase_id = "PUR-" + dateStr + "-" + DatabaseHelper.randomSuffix(6);
+      if (purchaseData.purchase_id) {
+        if (DatabaseHelper.getRowByPk("PEMBELIAN_STOK", "purchase_id", purchaseData.purchase_id)) {
+          throw new Error("Nomor faktur " + purchaseData.purchase_id + " sudah ada. Gunakan nomor lain.");
+        }
+        purchase_id = String(purchaseData.purchase_id);
+      }
 
       // Simpan planned_items dalam notes agar bisa divalidasi saat penerimaan
       const userNotes = purchaseData.notes || "";
@@ -1080,8 +1359,8 @@ const InventoryService = (function() {
         return {
           variant_id: item.variant_id,
           quantity: parseInt(item.quantity, 10),
-          base_unit_cost: parseFloat(item.base_unit_cost) || 0,
-          vendor_incentive: parseFloat(item.vendor_incentive) || 0
+          base_unit_cost: DatabaseHelper.num(item.base_unit_cost),
+          vendor_incentive: DatabaseHelper.num(item.vendor_incentive)
         };
       });
       const notesPayload = JSON.stringify({
@@ -1223,21 +1502,31 @@ const InventoryService = (function() {
           }
         }
 
-        // Hitung alokasi ongkir supplier proporsional (Kapitalisasi Persediaan)
-        const invoiceShippingCost = parseFloat(invoice.shipping_cost) || 0;
+        // Alokasi ongkir supplier proporsional (Kapitalisasi Persediaan) dengan PEMBULATAN KUMULATIF:
+        // alokasi = round(ongkir x diterima_kumulatif_baru / total_dipesan) - round(ongkir x diterima_kumulatif_lama / total_dipesan)
+        // sehingga jumlah seluruh alokasi pada faktur selalu tepat sama dengan ongkir faktur.
+        const invoiceShippingCost = DatabaseHelper.num(invoice.shipping_cost);
         let totalPlannedQty = 0;
         plannedItems.forEach(function(p) { totalPlannedQty += (parseInt(p.quantity, 10) || 0); });
 
         let itemAllocatedShipping = 0;
         const shouldCapitalizeShipping = (receiptData.capitalize_shipping !== false);
         if (shouldCapitalizeShipping && invoiceShippingCost > 0 && totalPlannedQty > 0) {
-          const shippingPerUnit = invoiceShippingCost / totalPlannedQty;
-          itemAllocatedShipping = Math.round(shippingPerUnit * newQty);
+          const receivedBeforeAll = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", function(b) {
+            return String(b.purchase_id) === String(purchaseId);
+          }).reduce(function(sum, b) { return sum + (parseInt(b.quantity, 10) || 0); }, 0);
+          const before = Math.round(invoiceShippingCost * receivedBeforeAll / totalPlannedQty);
+          const after = Math.round(invoiceShippingCost * (receivedBeforeAll + newQty) / totalPlannedQty);
+          itemAllocatedShipping = after - before;
         }
 
-        // Panggil receiveOwnedStockBatch — ini membuat DETAIL_PEMBELIAN + update STOK + MUTASI_STOK
-        const baseCost = parseFloat(item.base_unit_cost) || (plannedItem ? parseFloat(plannedItem.base_unit_cost) : 0);
-        const incentive = parseFloat(item.vendor_incentive) || (plannedItem ? parseFloat(plannedItem.vendor_incentive) : 0);
+        // Harga modal TERKUNCI mengikuti faktur (planned_items). Nilai dari klien hanya dipakai
+        // untuk faktur lama yang tidak memiliki rencana item.
+        const baseCost = plannedItem ? DatabaseHelper.num(plannedItem.base_unit_cost) : DatabaseHelper.num(item.base_unit_cost);
+        const incentive = plannedItem ? DatabaseHelper.num(plannedItem.vendor_incentive) : DatabaseHelper.num(item.vendor_incentive);
+        if (!plannedItem && plannedItems.length > 0) {
+          throw new Error("Varian " + item.variant_id + " tidak terdapat pada faktur " + purchaseId + ".");
+        }
         const batchResult = receiveOwnedStockBatch(
           purchaseId,
           item.variant_id,
@@ -1252,7 +1541,7 @@ const InventoryService = (function() {
       });
 
       // 5. Catat idempotency marker di MUTASI_STOK dengan movement_type khusus
-      const idemMovId = "MOV-IDEM-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const idemMovId = DatabaseHelper.newId("MOV-IDEM", now);
       DatabaseHelper.insertRow("MUTASI_STOK", {
         movement_id: idemMovId,
         movement_date: now,
@@ -1339,10 +1628,12 @@ const InventoryService = (function() {
     const result = filtered.map(function(p) {
       let userNotes = p.notes || "";
       let plannedItemsCount = 0;
+      let billType = "STOCK";
       try {
         const notesObj = JSON.parse(p.notes || "{}");
         userNotes = notesObj.user_notes || "";
         plannedItemsCount = (notesObj.planned_items || []).length;
+        if (notesObj.bill_type) billType = notesObj.bill_type;
       } catch (e) { /* bukan JSON */ }
 
       // Hitung total_paid riil dari PEMBAYARAN_PEMBELIAN
@@ -1376,6 +1667,7 @@ const InventoryService = (function() {
 
       return Object.assign({}, p, {
         display_notes: userNotes,
+        bill_type: billType,
         planned_items_count: plannedItemsCount,
         total_paid: totalPaid,
         remaining_bill: remainingBill,
@@ -1484,7 +1776,7 @@ const InventoryService = (function() {
 
       // 7. Terbitkan ID Pembayaran Baru
       const dateStr = Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss");
-      const paymentId = "PAY-PUR-" + dateStr + "-" + Math.floor(Math.random() * 900 + 100);
+      const paymentId = "PAY-PUR-" + dateStr + "-" + DatabaseHelper.randomSuffix(6);
       const createdBy = paymentData.created_by || "SYSTEM";
 
       const newTotalPaid = totalPreviouslyPaid + amount;
@@ -1673,11 +1965,15 @@ const InventoryService = (function() {
     // Parse planned items from notes
     var userNotes = "";
     var plannedItems = [];
+    var billType = "STOCK";
     try {
       var notesObj = JSON.parse(invoice.notes || "{}");
       userNotes = notesObj.user_notes || "";
       plannedItems = notesObj.planned_items || [];
+      if (notesObj.bill_type) billType = notesObj.bill_type;
     } catch(e) { plannedItems = []; }
+    // Tagihan insentif per pasang terjual: rinciannya = barang yang terjual pada bulan itu
+    var incentiveItems = billType === "SALE_INCENTIVE" && typeof VendorService !== "undefined" ? VendorService.getIncentiveLedger({ bill_id: purchaseId }).items : [];
 
     // Get actual received batches per variant
     var receivedBatches = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", function(b) {
@@ -1732,6 +2028,8 @@ const InventoryService = (function() {
       payment_status: invoice.payment_status,
       receiving_status: invoice.receiving_status,
       user_notes: userNotes,
+      bill_type: billType,
+      incentive_items: incentiveItems,
       created_by: invoice.created_by || "",
       items: enrichedItems,
       payments: payments.map(function(p) {
@@ -1750,7 +2048,18 @@ const InventoryService = (function() {
   }
 
   return {
+    getHppCostBasis: getHppCostBasis,
     getStock: getStock,
+    updateStockValues: updateStockValues,
+    consumeBatchesFIFO: consumeBatchesFIFO,
+    computeConsignmentSplit: computeConsignmentSplit,
+    getLotTerms: getLotTerms,
+    getVendorTerms: getVendorTerms,
+    resolveEffectiveTerms: resolveEffectiveTerms,
+    normalizeLotTermsInput: normalizeLotTermsInput,
+    updateConsignmentLotTerms: updateConsignmentLotTerms,
+    batchRemainingCost: batchRemainingCost,
+    listOwnedBatchSources: listOwnedBatchSources,
     receiveOwnedStockBatch: receiveOwnedStockBatch,
     receiveConsignmentStock: receiveConsignmentStock,
     depleteOwnedStockFIFO: depleteOwnedStockFIFO,

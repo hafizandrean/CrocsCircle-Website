@@ -424,8 +424,8 @@ const refRowsA3 = DatabaseHelper.getAllRows("PEMBAYARAN_PO",
 );
 assert(refRowsA3.length === 1, "A3: Tepat 1 baris refund negatif di PEMBAYARAN_PO");
 const refDateA3 = new Date(refRowsA3[0].payment_date);
-assert(refDateA3.getMonth() === 10,  // 0-based: November=10
-  `A3: Tanggal refund adalah bulan November (actual: bulan ${refDateA3.getMonth() + 1})`);
+assert(refDateA3.getMonth() === new Date().getMonth() && refDateA3.getFullYear() === new Date().getFullYear(),
+  `A3: Tanggal refund adalah bulan berjalan saat refund dibuat (actual: bulan ${refDateA3.getMonth() + 1})`);
 
 // A4: Refund tidak mengubah transaksi atau snapshot closing periode lama
 console.log("\n▶ A4: Snapshot CLOSED Oktober tidak berubah setelah refund November");

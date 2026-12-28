@@ -280,9 +280,9 @@ const invoiceAuditA = InventoryService.createPurchaseInvoice({
 });
 
 assert(invoiceAuditA.success === true, "Faktur pembelian Area A berhasil dibuat");
-assert(invoiceAuditA.subtotal === 2000000, "Subtotal kotor = 10 x 200.000 = Rp2.000.000");
+assert(invoiceAuditA.subtotal === 2100000, "Subtotal = 10 x (200.000 + insentif 10.000) = Rp2.100.000");
 assert(invoiceAuditA.shipping_cost === 50000, "Ongkir supplier dicatat terpisah Rp50.000");
-assert(invoiceAuditA.total_purchase === 2050000, "Total faktur = Subtotal + Ongkir = Rp2.050.000");
+assert(invoiceAuditA.total_purchase === 2150000, "Total faktur = Subtotal + Ongkir = Rp2.150.000 (= HPP yang dikapitalisasi)");
 
 // Terima fisik 10 unit
 const rcvAuditA = InventoryService.receivePurchaseShipment({
@@ -483,7 +483,8 @@ const illegalExpenses = expenseRows.filter(e =>
 assert(illegalExpenses.length === 0, "Tabel PENGELUARAN 100% bersih dari transaksi pembelian persediaan");
 
 // Periksa Laba Rugi November 2026: Pembelian stok tidak memotong laba operasional
-const incomeNov = FinancialService.calculateMonthlyIncomeStatement(11, 2026);
+// Penjualan saleAuditA tanpa transaction_date (= hari ini), jadi diperiksa pada bulan berjalan
+const incomeNov = FinancialService.calculateMonthlyIncomeStatement(new Date().getMonth() + 1, new Date().getFullYear());
 // Penjualan tadi (saleAuditA): 4 unit @ Rp350.000 = Omzet Rp1.400.000, HPP = Rp840.000, Laba Kotor = Rp560.000
 assert(incomeNov.revenue_breakdown.total_omzet === 1400000, "Omzet November tercatat Rp1.400.000");
 assert(incomeNov.hpp_breakdown.total_hpp === 860000, "HPP FIFO tercatat Rp860.000 (4 x 215k termasuk ongkir)");

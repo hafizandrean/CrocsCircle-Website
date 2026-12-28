@@ -173,6 +173,9 @@ loadBackendFile('AdminController.gs', 'AdminController');
 loadBackendFile('StorefrontService.gs', 'StorefrontService');
 
 initializeCrocsCircleDatabase();
+// Suite ini menguji mode pengakuan omzet PO "SETTLEMENT" (omzet diakui saat lunas).
+// Mode default sistem adalah "DELIVERY" (lunas & diserahkan) — diuji di tests/test_audit_regression.js.
+DatabaseHelper.updateRowByPk("PENGATURAN", "setting_key", "PO_REVENUE_RECOGNITION", { setting_value: "SETTLEMENT" });
 
 // Override assertPeriodOpenForTransaction to allow backdated test payments.
 // In production this guard protects closed accounting periods; in this test suite

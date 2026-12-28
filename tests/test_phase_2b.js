@@ -146,6 +146,7 @@ const invCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'In
 
 // Initialize 21 tables
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 const testResults = [];
 function runTest(name, fn) {

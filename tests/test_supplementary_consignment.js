@@ -158,6 +158,7 @@ loadBackendFile('ProductService.gs', 'ProductService');
 loadBackendFile('AdminController.gs', 'AdminController');
 
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 // Setup Users
 AuthService.setupOwnerAccount("hafiz_owner", "Hafiz Owner", "HafizPass2026!");

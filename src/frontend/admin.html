@@ -113,46 +113,46 @@
               <i class="fa-solid fa-coins" style="color: var(--accent);"></i> Ringkasan Finansial Bulan Ini (Khusus Owner)
             </h3>
             <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0.25rem 0 0 0;">
-              *Angka keuangan di bawah mencerminkan transaksi <strong>bulan berjalan</strong> (bukan akumulasi seluruh waktu) sesuai pengakuan omzet dan HPP FIFO.
+              Angka bulan ini saja. Total sejak awal usaha ada di <a href="finance.html" style="color:var(--primary);font-weight:700;">Laporan Keuangan → Ringkasan Mudah</a>.
             </p>
           </div>
         </div>
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Total Omzet Diakui</div>
+            <div class="kpi-label">Penjualan (Omzet)</div>
             <div class="kpi-value" id="kpiOmzet" style="color: var(--primary);">-</div>
-            <div class="kpi-sub" id="kpiOmzetSub">Stok Sendiri + Insentif + PO Lunas</div>
+            <div class="kpi-sub" id="kpiOmzetSub">Semua barang laku (termasuk titipan) + PO selesai</div>
           </div>
 
           <div class="kpi-card">
-            <div class="kpi-label">Total HPP (FIFO)</div>
+            <div class="kpi-label">Modal Barang yang Laku</div>
             <div class="kpi-value" id="kpiHpp" style="color: #991B1B;">-</div>
-            <div class="kpi-sub">Snapshot modal FIFO barang terjual</div>
+            <div class="kpi-sub">Termasuk hak vendor atas barang titipan</div>
           </div>
 
-          <div class="kpi-card">
-            <div class="kpi-label">Laba Kotor (Gross Margin)</div>
+          <div class="kpi-card" style="display:none;">
+            <div class="kpi-label">Laba Kotor</div>
             <div class="kpi-value" id="kpiGrossProfit" style="color: var(--primary-light);">-</div>
             <div class="kpi-sub">Omzet - HPP</div>
           </div>
 
           <div class="kpi-card">
-            <div class="kpi-label">Beban Operasional</div>
+            <div class="kpi-label">Biaya Usaha</div>
             <div class="kpi-value" id="kpiExpenses" style="color: #D97706;">-</div>
-            <div class="kpi-sub">Biaya packing, transport & operasional</div>
+            <div class="kpi-sub">Sewa, admin, gaji part-time, bensin, packing</div>
           </div>
 
           <div class="kpi-card" style="border-top: 4px solid var(--accent);">
-            <div class="kpi-label">Laba Bersih Siap Bagi</div>
+            <div class="kpi-label">Laba Bersih</div>
             <div class="kpi-value" id="kpiNetProfit" style="color: var(--accent-hover);">-</div>
-            <div class="kpi-sub">Laba Kotor - Beban Operasional</div>
+            <div class="kpi-sub">Omzet − modal barang − biaya usaha</div>
           </div>
 
           <div class="kpi-card" style="border-top: 4px solid #D97706; background: #FFFBEB;">
-            <div class="kpi-label" style="color: #92400E; font-weight: 700;">Kewajiban Setoran Vendor Berjalan</div>
+            <div class="kpi-label" style="color: #92400E; font-weight: 700;">Uang Milik Vendor Titipan</div>
             <div class="kpi-value" id="kpiVendorPayables" style="color: #B45309;">-</div>
             <div class="kpi-sub" style="color: #92400E; font-size: 0.74rem; line-height: 1.3;">
-              Kewajiban lancar titip jual yang harus disetor ke vendor (<strong>BUKAN</strong> kas bebas CrocsCircle)
+              Hasil jual barang titipan yang belum disetor ke vendor. Ada di rekening, tapi <strong>bukan</strong> uang kita.
             </div>
           </div>
         </div>
@@ -160,23 +160,23 @@
 
       <!-- SECTION: OPERATIONAL KPI CARDS (Both Owner & Admin) -->
       <h3 style="font-size: 0.95rem; font-weight: 700; color: var(--primary); margin-top: 1.5rem; margin-bottom: 0.85rem; display: flex; align-items: center; gap: 0.5rem;">
-        <i class="fa-solid fa-boxes-packing" style="color: var(--accent);"></i> Status Operasional & Persediaan Real-Time
+        <i class="fa-solid fa-boxes-packing" style="color: var(--accent);"></i> Stok & Pesanan
       </h3>
       <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
         <!-- Stok Fisik -->
         <div class="kpi-card" style="border-left: 4px solid #475569;">
           <div class="kpi-label" style="display: flex; justify-content: space-between; align-items: center;">
-            <span>Stok Fisik di Gudang</span>
+            <span>Stok Sepatu (menurut catatan)</span>
             <i class="fa-solid fa-warehouse" style="color: #64748B;"></i>
           </div>
-          <div class="kpi-value" id="kpiPhysicalStock" style="color: #1E293B;">0 <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span></div>
-          <div class="kpi-sub">Total unit aktual di rak gudang</div>
+          <div class="kpi-value" id="kpiPhysicalStock" style="color: #1E293B;">0 <span style="font-size: 0.9rem; font-weight: 500;">pasang</span></div>
+          <div class="kpi-sub" id="kpiPhysicalStockSub">Sepatu yang tercatat masih ada</div>
         </div>
 
         <!-- Stok Direservasi PO -->
         <div class="kpi-card" style="border-left: 4px solid #F59E0B; background: #FFFDF5;">
           <div class="kpi-label" style="display: flex; justify-content: space-between; align-items: center; color: #B45309;">
-            <span>Stok Direservasi (PO)</span>
+            <span>Sepatu Dibooking PO</span>
             <i class="fa-solid fa-lock" style="color: #F59E0B;"></i>
           </div>
           <div class="kpi-value" id="kpiReservedStock" style="color: #D97706;">0 <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span></div>
@@ -186,15 +186,25 @@
         <!-- Stok Siap Jual -->
         <div class="kpi-card" style="border-left: 4px solid #10B981; background: #F0FDF4;">
           <div class="kpi-label" style="display: flex; justify-content: space-between; align-items: center; color: #047857;">
-            <span>Stok Siap Jual (Available)</span>
+            <span>Stok Siap Jual</span>
             <i class="fa-solid fa-circle-check" style="color: #10B981;"></i>
           </div>
           <div class="kpi-value" id="kpiAvailableStock" style="color: #059669;">0 <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span></div>
-          <div class="kpi-sub" style="color: #065F46;">Fisik dikurangi Booking PO</div>
+          <div class="kpi-sub" style="color: #065F46;">Sepatu yang belum dibooking PO</div>
+        </div>
+
+        <!-- Aksesori Gbits -->
+        <div class="kpi-card" style="border-left: 4px solid #A855F7;">
+          <div class="kpi-label" style="display: flex; justify-content: space-between; align-items: center;">
+            <span>Gbits / Jibbitz</span>
+            <i class="fa-solid fa-shapes" style="color: #A855F7;"></i>
+          </div>
+          <div class="kpi-value" id="kpiAccessoryStock" style="color: #7E22CE;">0 <span style="font-size: 0.9rem; font-weight: 500;">pcs</span></div>
+          <div class="kpi-sub">Dihitung per biji, terpisah dari sepatu. Cocokkan dengan hitungan fisik.</div>
         </div>
 
         <!-- PO Aktif -->
-        <div class="kpi-card" style="border-left: 4px solid #3B82F6;">
+        <div class="kpi-card" style="display:none; border-left: 4px solid #3B82F6;">
           <div class="kpi-label" style="display: flex; justify-content: space-between; align-items: center;">
             <span>Pesanan PO Aktif</span>
             <i class="fa-solid fa-clock-rotate-left" style="color: #3B82F6;"></i>
@@ -204,7 +214,7 @@
         </div>
 
         <!-- Low Stock -->
-        <div class="kpi-card" style="border-left: 4px solid #EF4444;">
+        <div class="kpi-card" style="display:none; border-left: 4px solid #EF4444;">
           <div class="kpi-label" style="display: flex; justify-content: space-between; align-items: center;">
             <span>Peringatan Stok Menipis</span>
             <i class="fa-solid fa-triangle-exclamation" style="color: #EF4444;"></i>
@@ -255,7 +265,7 @@
               <thead>
                 <tr>
                   <th>No. PO</th>
-                  <th>Customer</th>
+                  <th>Pelanggan</th>
                   <th>Total</th>
                   <th>Status Bayar</th>
                   <th>Status Serah</th>
@@ -284,15 +294,15 @@
           <table class="admin-table">
             <thead>
               <tr id="recentSalesHeadRow">
-                <th>No. Transaksi</th>
+                <th>No. Nota</th>
                 <th>Tanggal</th>
-                <th>Customer</th>
-                <th>Channel</th>
+                <th>Pelanggan</th>
+                <th>Kanal</th>
                 <th>Metode</th>
                 <th>Total Bayar</th>
                 <!-- Financial columns for Owner only -->
-                <th class="financial-col">HPP (Modal)</th>
-                <th class="financial-col">Laba Kotor</th>
+                <th class="financial-col">Modal</th>
+                <th class="financial-col">Untung</th>
                 <th>Status</th>
               </tr>
             </thead>

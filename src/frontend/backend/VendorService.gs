@@ -37,6 +37,7 @@ const VendorService = (function() {
     }
 
     const now = new Date();
+    const terms = normalizeVendorTerms(vendorData, {});
     const newVendor = {
       vendor_id: cleanId,
       vendor_name: vendorData.vendor_name.trim(),
@@ -44,11 +45,12 @@ const VendorService = (function() {
       phone: vendorData.phone || "-",
       address: vendorData.address || "-",
       cooperation_type: vendorData.cooperation_type || "SELLER_FOR_VENDOR",
-      consignment_fee_type: vendorData.consignment_fee_type || "FIXED_PER_UNIT",
-      default_consignment_fee: Number(vendorData.default_consignment_fee) || 10000,
-      purchase_incentive_default: Number(vendorData.purchase_incentive_default) || 0,
-      fixed_vendor_share: Number(vendorData.fixed_vendor_share) || 0,
-      min_selling_price: Number(vendorData.min_selling_price) || 0,
+      consignment_fee_type: terms.consignment_fee_type || "FIXED_PER_UNIT",
+      default_consignment_fee: terms.default_consignment_fee,
+      purchase_incentive_default: terms.purchase_incentive_default,
+      fixed_vendor_share: terms.fixed_vendor_share,
+      min_selling_price: terms.min_selling_price,
+      sale_incentive_schedule: vendorData.sale_incentive_schedule !== undefined ? normalizeIncentiveSchedule(vendorData.sale_incentive_schedule) : "",
       status: "ACTIVE",
       notes: vendorData.notes || "",
       created_at: now,
@@ -58,6 +60,43 @@ const VendorService = (function() {
     DatabaseHelper.insertRow("VENDORS", newVendor);
     DatabaseHelper.logActivity("OWNER", "CREATE_VENDOR", "VENDOR", cleanId, "Vendor baru dibuat: " + newVendor.vendor_name);
     return { success: true, vendor: newVendor };
+  }
+
+  /**
+   * Syarat kerja sama vendor = kesepakatan, TIDAK ada nilai default tersembunyi.
+   * Kosong = belum diatur; 0 = disepakati nol (mis. vendor tanpa insentif). Nilai lama dipertahankan bila field tidak dikirim.
+   */
+  function normalizeVendorTerms(data, existing) {
+    const out = {};
+    const blank = v => v === undefined || v === null || String(v).trim() === "";
+    const intField = (key, label, allowBlank) => {
+      if (data[key] === undefined) { if (existing[key] === undefined) out[key] = allowBlank ? "" : 0; return; }
+      if (blank(data[key])) { out[key] = allowBlank ? "" : 0; return; }
+      const n = Number(data[key]);
+      if (!isFinite(n) || n < 0 || !Number.isInteger(n)) throw new Error(label + " harus rupiah bulat dan tidak negatif.");
+      out[key] = n;
+    };
+    if (data.consignment_fee_type !== undefined && !blank(data.consignment_fee_type)) {
+      const ft = String(data.consignment_fee_type).toUpperCase();
+      if (ft !== "FIXED_PER_UNIT" && ft !== "PERCENTAGE") throw new Error("Jenis komisi toko tidak valid: " + data.consignment_fee_type);
+      out.consignment_fee_type = ft;
+    }
+    const feeType = out.consignment_fee_type || existing.consignment_fee_type || "FIXED_PER_UNIT";
+    if (data.default_consignment_fee !== undefined) {
+      if (blank(data.default_consignment_fee)) out.default_consignment_fee = "";
+      else {
+        const n = Number(data.default_consignment_fee);
+        const ok = feeType === "PERCENTAGE" ? (isFinite(n) && n >= 0 && n <= 100) : (isFinite(n) && n >= 0 && Number.isInteger(n));
+        if (!ok) throw new Error(feeType === "PERCENTAGE" ? "Komisi toko (%) harus 0 - 100." : "Komisi toko harus rupiah bulat dan tidak negatif.");
+        out.default_consignment_fee = n;
+      }
+    } else if (existing.default_consignment_fee === undefined) {
+      out.default_consignment_fee = "";
+    }
+    intField("purchase_incentive_default", "Insentif pembelian default", false);
+    intField("fixed_vendor_share", "Hak vendor tetap", false);
+    intField("min_selling_price", "Harga jual minimum", false);
+    return out;
   }
 
   /**
@@ -82,6 +121,10 @@ const VendorService = (function() {
         updates[field] = updateData[field];
       }
     });
+    Object.assign(updates, normalizeVendorTerms(updateData, existing));
+    if (updateData.sale_incentive_schedule !== undefined) {
+      updates.sale_incentive_schedule = normalizeIncentiveSchedule(updateData.sale_incentive_schedule);
+    }
 
     const updated = DatabaseHelper.updateRowByPk("VENDORS", "vendor_id", vendorId, updates);
     DatabaseHelper.logActivity("OWNER", "UPDATE_VENDOR", "VENDOR", vendorId, "Data vendor '" + vendorId + "' diperbarui.");
@@ -209,13 +252,42 @@ const VendorService = (function() {
 
       const now = new Date();
       const stlDate = settlementData.settlement_date ? new Date(settlementData.settlement_date) : now;
-      const settlementId = "STL-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      if (isNaN(stlDate.getTime())) throw new Error("Tanggal settlement tidak valid.");
+
+      // Idempotensi: klik ganda / retry jaringan tidak boleh membayar vendor dua kali
+      const idemKey = settlementData.idempotency_key ? String(settlementData.idempotency_key) : "";
+      if (idemKey) {
+        const prior = DatabaseHelper.getAllRows("SETTLEMENT_VENDOR", s => String(s.idempotency_key || "") === idemKey);
+        if (prior.length > 0) {
+          const h = prior[0];
+          return {
+            success: true,
+            idempotent: true,
+            settlementId: h.settlement_id,
+            settlement_id: h.settlement_id,
+            total_gross_payable: DatabaseHelper.num(h.total_gross_payable),
+            total_claims_deducted: DatabaseHelper.num(h.total_claims_deducted),
+            total_net_payout: DatabaseHelper.num(h.total_net_payout),
+            header: h
+          };
+        }
+      }
+
+      if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
+        ClosingService.assertPeriodOpenForTransaction(stlDate);
+      }
+      const settlementId = DatabaseHelper.newId("STL", now);
 
       // 1. Tentukan Item Kewajiban yang Akan Diselesaikan
       let itemsToPay = [];
       if (settlementData.allocations && Array.isArray(settlementData.allocations) && settlementData.allocations.length > 0) {
         // Alokasi manual spesifik yang diminta
+        const seenDetails = {};
         settlementData.allocations.forEach(alloc => {
+          if (seenDetails[alloc.sales_detail_id]) {
+            throw new Error("Item penjualan " + alloc.sales_detail_id + " tercantum lebih dari sekali dalam alokasi.");
+          }
+          seenDetails[alloc.sales_detail_id] = true;
           const detail = DatabaseHelper.getRowByPk("DETAIL_PENJUALAN", "sales_detail_id", alloc.sales_detail_id);
           if (!detail) throw new Error("Item penjualan " + alloc.sales_detail_id + " tidak ditemukan.");
           if (String(detail.vendor_id) !== String(vendorId)) {
@@ -228,8 +300,12 @@ const VendorService = (function() {
             throw new Error("Item penjualan " + alloc.sales_detail_id + " telah dibatalkan/diretur.");
           }
 
-          const rem = Number(detail.vendor_remaining_payable) || 0;
-          const payAmount = Number(alloc.amount_to_pay) || rem;
+          const rem = Math.max(0, DatabaseHelper.num(detail.vendor_remaining_payable));
+          const requested = alloc.amount_to_pay;
+          const payAmount = (requested === undefined || requested === null || requested === "") ? rem : Number(requested);
+          if (!isFinite(payAmount) || payAmount <= 0 || !Number.isInteger(payAmount)) {
+            throw new Error("Nominal alokasi untuk item " + alloc.sales_detail_id + " harus rupiah bulat lebih dari 0.");
+          }
           if (payAmount > rem) {
             throw new Error("Alokasi pembayaran Rp" + payAmount + " melebihi sisa hutang Rp" + rem + " pada item " + alloc.sales_detail_id);
           }
@@ -247,10 +323,19 @@ const VendorService = (function() {
           throw new Error("Tidak ada kewajiban penjualan konsinyasi yang belum dibayar untuk vendor " + vendorId);
         }
 
-        let transferLimit = settlementData.max_net_transfer !== undefined ? Number(settlementData.max_net_transfer) : Infinity;
+        // max_net_transfer = batas uang yang BENAR-BENAR ditransfer (setelah dipotong klaim retur).
+        // Karena klaim aktif ikut memotong, kewajiban kotor yang bisa diselesaikan = batas transfer + klaim tersedia.
+        let transferLimit = Infinity;
+        if (settlementData.max_net_transfer !== undefined && settlementData.max_net_transfer !== null && settlementData.max_net_transfer !== "") {
+          const lim = Number(settlementData.max_net_transfer);
+          if (!isFinite(lim) || lim < 0 || !Number.isInteger(lim)) throw new Error("Batas transfer harus rupiah bulat dan tidak negatif.");
+          const claimsAvailable = getVendorActiveClaims(vendorId).claims.reduce((sum, c) => sum + Math.max(0, DatabaseHelper.num(c.remaining_claim)), 0);
+          transferLimit = lim + claimsAvailable;
+        }
         outstanding.items.forEach(item => {
           if (transferLimit <= 0) return;
-          const rem = Number(item.vendor_remaining_payable);
+          const rem = Math.max(0, DatabaseHelper.num(item.vendor_remaining_payable));
+          if (rem <= 0) return;
           const take = Math.min(rem, transferLimit);
           itemsToPay.push({
             sales_detail_id: item.sales_detail_id,
@@ -279,6 +364,8 @@ const VendorService = (function() {
           settlementData.claim_ids_to_compensate.forEach(cId => {
             const claim = DatabaseHelper.getRowByPk("KLAIM_VENDOR", "claim_id", cId);
             if (!claim) throw new Error("Klaim ID " + cId + " tidak ditemukan.");
+            if (String(claim.vendor_id) !== String(vendorId)) throw new Error("Klaim ID " + cId + " bukan milik vendor " + vendorId + ".");
+            if (claim.claim_status !== "ACTIVE" && claim.claim_status !== "PARTIALLY_COMPENSATED") throw new Error("Klaim ID " + cId + " sudah pernah dikompensasikan atau tidak aktif (" + claim.claim_status + ").");
             if (claim.claim_status === "FULLY_COMPENSATED") throw new Error("Klaim ID " + cId + " sudah pernah dikompensasikan.");
             
             const remClaim = Number(claim.remaining_claim) || 0;
@@ -320,14 +407,15 @@ const VendorService = (function() {
         receipt_url: settlementData.receipt_url || "",
         notes: (settlementData.notes || "") + (totalClaimsDeducted > 0 ? " [Dipotong klaim retur Rp" + totalClaimsDeducted + "]" : ""),
         created_by: "OWNER",
-        created_at: now
+        created_at: now,
+        idempotency_key: idemKey
       };
       DatabaseHelper.insertRow("SETTLEMENT_VENDOR", settlementHeader);
 
       // 5. Eksekusi DETAIL_SETTLEMENT_VENDOR untuk Pembayaran Penjualan
       const detailRecords = [];
       itemsToPay.forEach(item => {
-        const detailStlId = "STLD-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 10000);
+        const detailStlId = DatabaseHelper.newId("STLD", now);
         const detailStlRecord = {
           settlement_detail_id: detailStlId,
           settlement_id: settlementId,
@@ -356,7 +444,7 @@ const VendorService = (function() {
 
       // 6. Eksekusi DETAIL_SETTLEMENT_VENDOR untuk Kompensasi Klaim Retur
       claimsToCompensate.forEach(comp => {
-        const detailStlId = "STLD-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 10000);
+        const detailStlId = DatabaseHelper.newId("STLD", now);
         const detailStlRecord = {
           settlement_detail_id: detailStlId,
           settlement_id: settlementId,
@@ -513,7 +601,235 @@ const VendorService = (function() {
     };
   }
 
+
+  // ===================================================================================
+  // INSENTIF VENDOR PER PASANG TERJUAL (barang BELI PUTUS)
+  // -----------------------------------------------------------------------------------
+  // Kesepakatan: setiap barang yang kita beli dari vendor (mis. Dzaki) berhasil terjual, toko
+  // berhutang insentif per pasang ke vendor itu. Besarnya mengikuti TANGGAL TERJUAL dan bisa
+  // berubah di tengah kerja sama (jadwal bertanggal di VENDORS.sale_incentive_schedule):
+  //   [{ from: "", amount: 20000 }, { from: "2026-11-09", amount: 10000 }]
+  //   = 20.000 untuk yang terjual s.d. 8 Nov 2026, 10.000 mulai 9 Nov 2026.
+  // Insentif adalah HUTANG ke vendor (kas keluar saat dibayar), BUKAN pengurang laba bulanan
+  // (keputusan owner 28/12, sama dengan sheet). Hutangnya dikumpulkan per bulan sebagai tagihan
+  // di PEMBELIAN_STOK (INS-<vendor>-<yyyyMM>) dan dibayar lewat menu Pembelian Stok.
+  // Titik pencatatan: kasir (tanggal transaksi), serah PO (tanggal diserahkan), retur kasir (baris negatif).
+  // ===================================================================================
+  const INCENTIVE_BILL_PREFIX = "INS-";
+
+  function dateKeyWIB(d) {
+    if (d === "" || d === null || d === undefined) return "";
+    if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+    const dt = d instanceof Date ? d : new Date(d);
+    if (isNaN(dt.getTime())) return "";
+    return Utilities.formatDate(dt, "GMT+7", "yyyy-MM-dd");
+  }
+
+  /** Jadwal tersimpan (string JSON / array) -> [{from, amount}] urut tanggal; "" = berlaku sejak awal. */
+  function parseIncentiveSchedule(raw) {
+    if (raw === undefined || raw === null || raw === "") return [];
+    let arr = raw;
+    if (typeof raw === "string") { try { arr = JSON.parse(raw); } catch (e) { return []; } }
+    if (!Array.isArray(arr)) return [];
+    return arr.map(r => ({ from: r && r.from ? String(r.from).slice(0, 10) : "", amount: Number(r && r.amount) || 0 }))
+      .sort((a, b) => (a.from || "") < (b.from || "") ? -1 : (a.from || "") > (b.from || "") ? 1 : 0);
+  }
+
+  /** Validasi input jadwal dari form Pengaturan. Mengembalikan string JSON ("" = tidak ada insentif). */
+  function normalizeIncentiveSchedule(input) {
+    let arr = input;
+    if (typeof input === "string") {
+      if (input.trim() === "") return "";
+      try { arr = JSON.parse(input); } catch (e) { throw new Error("Format jadwal insentif tidak valid."); }
+    }
+    if (!Array.isArray(arr)) throw new Error("Format jadwal insentif tidak valid.");
+    const seen = {};
+    const out = [];
+    arr.forEach((r, i) => {
+      const from = r && r.from ? String(r.from).trim().slice(0, 10) : "";
+      const amtRaw = r ? r.amount : "";
+      if (from === "" && (amtRaw === "" || amtRaw === null || amtRaw === undefined) && i > 0) return; // baris kosong
+      if (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new Error("Tanggal mulai insentif baris ke-" + (i + 1) + " tidak valid.");
+      const amount = Number(amtRaw);
+      if (!isFinite(amount) || amount < 0 || !Number.isInteger(amount)) throw new Error("Insentif baris ke-" + (i + 1) + " harus rupiah bulat dan tidak negatif.");
+      if (seen[from]) throw new Error("Tanggal mulai insentif " + (from || "(sejak awal)") + " tercantum dua kali.");
+      seen[from] = true;
+      out.push({ from: from, amount: amount });
+    });
+    if (!out.length || out.every(r => r.amount === 0)) return ""; // tidak ada insentif
+    return JSON.stringify(parseIncentiveSchedule(out));
+  }
+
+  /** Insentif per pasang yang berlaku pada tanggal terjual (yyyy-MM-dd). */
+  function incentiveRateOn(schedule, dateKey) {
+    let rate = 0;
+    parseIncentiveSchedule(schedule).forEach(r => { if (!r.from || r.from <= dateKey) rate = r.amount; });
+    return rate;
+  }
+
+  function describeIncentiveSchedule(schedule) {
+    const s = parseIncentiveSchedule(schedule);
+    if (!s.length) return "";
+    const fmt = n => "Rp" + Number(n).toLocaleString("id-ID");
+    const prevDay = iso => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+    const idDate = iso => Number(iso.slice(8, 10)) + " " + ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"][Number(iso.slice(5, 7)) - 1] + " " + iso.slice(0, 4);
+    return s.map((r, i) => {
+      const next = s[i + 1];
+      const range = next && next.from ? (r.from ? "terjual " + idDate(r.from) + " – " : "terjual s.d. ") + idDate(prevDay(next.from))
+        : (r.from ? "terjual mulai " + idDate(r.from) : "sejak awal");
+      return fmt(r.amount) + "/pasang (" + range + ")";
+    }).join("; ");
+  }
+
+  function incentiveBillId(vendorId, dateKey) {
+    return INCENTIVE_BILL_PREFIX + String(vendorId).replace(/^VND-/, "") + "-" + dateKey.slice(0, 4) + dateKey.slice(5, 7);
+  }
+  function isIncentiveBill(purchaseId) { return String(purchaseId || "").indexOf(INCENTIVE_BILL_PREFIX) === 0; }
+
+  const MONTHS_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+  /** Hitung ulang total & status tagihan insentif bulanan dari baris INSENTIF_VENDOR. */
+  function refreshIncentiveBill(billId, vendor, dateKey, createdBy) {
+    const rows = DatabaseHelper.getAllRows("INSENTIF_VENDOR", r => String(r.bill_id) === String(billId) && String(r.status).toUpperCase() !== "VOID");
+    const total = Math.round(rows.reduce((a, r) => a + DatabaseHelper.num(r.amount), 0));
+    const paid = DatabaseHelper.getAllRows("PEMBAYARAN_PEMBELIAN", p => String(p.purchase_id) === String(billId))
+      .reduce((a, p) => a + DatabaseHelper.num(p.amount), 0);
+    const status = total <= 0 ? (paid > 0 ? "PAID" : "UNPAID") : paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID";
+    const units = rows.reduce((a, r) => a + DatabaseHelper.num(r.quantity), 0);
+    const monthLabel = MONTHS_ID[Number(dateKey.slice(5, 7)) - 1] + " " + dateKey.slice(0, 4);
+    const notes = JSON.stringify({
+      bill_type: "SALE_INCENTIVE",
+      user_notes: "Tagihan insentif " + (vendor.vendor_name || vendor.vendor_id) + " — barang beli putus yang terjual " + monthLabel +
+        " (" + units + " pasang). Kesepakatan: " + (describeIncentiveSchedule(vendor.sale_incentive_schedule) || "-"),
+      planned_items: []
+    });
+    const existing = DatabaseHelper.getRowByPk("PEMBELIAN_STOK", "purchase_id", billId);
+    if (existing) {
+      DatabaseHelper.updateRowByPk("PEMBELIAN_STOK", "purchase_id", billId, { subtotal: total, total_purchase: total, payment_status: status, notes: notes });
+    } else {
+      DatabaseHelper.insertRow("PEMBELIAN_STOK", {
+        purchase_id: billId,
+        purchase_date: dateKey,
+        vendor_id: vendor.vendor_id,
+        supplier_name: vendor.vendor_name || vendor.vendor_id,
+        subtotal: total,
+        shipping_cost: 0,
+        total_purchase: total,
+        payment_status: status,
+        receiving_status: "FULLY_RECEIVED", // bukan barang: tidak ada yang perlu diterima
+        notes: notes,
+        created_by: createdBy || "SYSTEM"
+      });
+    }
+    return { bill_id: billId, total: total, paid: paid, payment_status: status };
+  }
+
+  /**
+   * Catat insentif untuk barang milik sendiri yang keluar karena terjual.
+   * lines: [{ batch_id, quantity, source_detail_id }]  (batch_id = DETAIL_PEMBELIAN.purchase_detail_id)
+   */
+  function recordSaleIncentives(sourceType, sourceId, saleDate, variantId, lines, createdBy) {
+    const dateKey = dateKeyWIB(saleDate);
+    if (!dateKey) throw new Error("Tanggal terjual untuk insentif vendor tidak valid.");
+    const recorded = [];
+    const touched = {};
+    (lines || []).forEach(line => {
+      const qty = DatabaseHelper.num(line.quantity);
+      if (!line.batch_id || qty <= 0) return;
+      const batch = DatabaseHelper.getRowByPk("DETAIL_PEMBELIAN", "purchase_detail_id", line.batch_id);
+      if (!batch) return;
+      const purchase = DatabaseHelper.getRowByPk("PEMBELIAN_STOK", "purchase_id", batch.purchase_id);
+      if (!purchase || !purchase.vendor_id) return;
+      const vendor = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", purchase.vendor_id);
+      if (!vendor) return;
+      const rate = incentiveRateOn(vendor.sale_incentive_schedule, dateKey);
+      if (rate <= 0) return;
+      const billId = incentiveBillId(vendor.vendor_id, dateKey);
+      const row = {
+        incentive_id: DatabaseHelper.newId("INC", new Date()),
+        incentive_date: dateKey,
+        vendor_id: vendor.vendor_id,
+        source_type: sourceType,
+        source_id: sourceId,
+        source_detail_id: line.source_detail_id || "",
+        variant_id: variantId || batch.variant_id,
+        purchase_id: batch.purchase_id,
+        purchase_detail_id: line.batch_id,
+        quantity: qty,
+        rate_unit: rate,
+        amount: Math.round(qty * rate),
+        bill_id: billId,
+        status: "ACTIVE",
+        notes: "",
+        created_by: createdBy || "SYSTEM",
+        created_at: new Date()
+      };
+      DatabaseHelper.insertRow("INSENTIF_VENDOR", row);
+      recorded.push(row);
+      touched[billId] = { vendor: vendor, dateKey: dateKey };
+    });
+    Object.keys(touched).forEach(id => refreshIncentiveBill(id, touched[id].vendor, touched[id].dateKey, createdBy));
+    return recorded;
+  }
+
+  /** Retur barang yang sudah dikenai insentif: baris negatif di tagihan yang sama (hutang ke vendor berkurang). */
+  function reverseSaleIncentive(sourceDetailId, quantity, returnDate, reference, createdBy) {
+    const qty = DatabaseHelper.num(quantity);
+    if (!sourceDetailId || qty <= 0) return null;
+    const rows = DatabaseHelper.getAllRows("INSENTIF_VENDOR", r => String(r.source_detail_id) === String(sourceDetailId) && String(r.status).toUpperCase() !== "VOID");
+    const orig = rows.filter(r => DatabaseHelper.num(r.quantity) > 0)[0];
+    if (!orig) return null;
+    const netQty = rows.reduce((a, r) => a + DatabaseHelper.num(r.quantity), 0);
+    const take = Math.min(qty, netQty);
+    if (take <= 0) return null;
+    const rate = DatabaseHelper.num(orig.rate_unit);
+    const row = Object.assign({}, orig, {
+      incentive_id: DatabaseHelper.newId("INC", new Date()),
+      incentive_date: dateKeyWIB(returnDate) || orig.incentive_date,
+      source_type: "RETUR",
+      quantity: -take,
+      amount: -Math.round(take * rate),
+      notes: "Retur " + (reference || "") + ": insentif dibatalkan",
+      created_by: createdBy || "SYSTEM",
+      created_at: new Date()
+    });
+    DatabaseHelper.insertRow("INSENTIF_VENDOR", row);
+    const vendor = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", orig.vendor_id) || { vendor_id: orig.vendor_id };
+    refreshIncentiveBill(orig.bill_id, vendor, String(orig.incentive_date), createdBy);
+    return row;
+  }
+
+  /** Rincian insentif untuk layar (tagihan tertentu / vendor tertentu). */
+  function getIncentiveLedger(filter) {
+    filter = filter || {};
+    const rows = DatabaseHelper.getAllRows("INSENTIF_VENDOR", r =>
+      String(r.status).toUpperCase() !== "VOID" &&
+      (!filter.bill_id || String(r.bill_id) === String(filter.bill_id)) &&
+      (!filter.vendor_id || String(r.vendor_id) === String(filter.vendor_id)));
+    const variantMap = {}; DatabaseHelper.getAllRows("VARIAN_PRODUK").forEach(v => { variantMap[v.variant_id] = v; });
+    const productMap = {}; DatabaseHelper.getAllRows("MASTER_PRODUK").forEach(p => { productMap[p.product_id] = p; });
+    const items = rows.map(r => {
+      const v = variantMap[r.variant_id] || {};
+      const p = v.product_id ? (productMap[v.product_id] || {}) : {};
+      return {
+        incentive_id: r.incentive_id, incentive_date: dateKeyWIB(r.incentive_date), source_type: r.source_type, source_id: r.source_id,
+        product_name: p.product_name || "", color: v.color || "", size: v.size || "", variant_id: r.variant_id,
+        purchase_id: r.purchase_id, quantity: DatabaseHelper.num(r.quantity), rate_unit: DatabaseHelper.num(r.rate_unit),
+        amount: DatabaseHelper.num(r.amount), bill_id: r.bill_id, notes: r.notes || ""
+      };
+    }).sort((a, b) => a.incentive_date < b.incentive_date ? -1 : a.incentive_date > b.incentive_date ? 1 : 0);
+    return { items: items, total: items.reduce((a, r) => a + r.amount, 0), units: items.reduce((a, r) => a + r.quantity, 0) };
+  }
+
   return {
+    parseIncentiveSchedule: parseIncentiveSchedule,
+    normalizeIncentiveSchedule: normalizeIncentiveSchedule,
+    incentiveRateOn: incentiveRateOn,
+    describeIncentiveSchedule: describeIncentiveSchedule,
+    isIncentiveBill: isIncentiveBill,
+    recordSaleIncentives: recordSaleIncentives,
+    reverseSaleIncentive: reverseSaleIncentive,
+    getIncentiveLedger: getIncentiveLedger,
     createVendor: createVendor,
     updateVendor: updateVendor,
     deactivateVendor: deactivateVendor,

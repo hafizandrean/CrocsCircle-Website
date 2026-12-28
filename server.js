@@ -1,4 +1,7 @@
-// CrocsCircle.ID — Local Web Server & API Bridge
+// CrocsCircle.ID — Web Server, API & Persistent Storage Bridge
+// Semua tanggal bisnis dihitung dalam zona waktu WIB (Asia/Jakarta), sama seperti appsscript.json.
+process.env.TZ = process.env.APP_TZ || 'Asia/Jakarta';
+
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
@@ -6,7 +9,8 @@ const path = require('path');
 const crypto = require('crypto');
 const url = require('url');
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PRODUCTION = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
 const PUBLIC_DIR = fs.existsSync(path.join(__dirname, 'src', 'frontend'))
   ? path.join(__dirname, 'src', 'frontend')
   : __dirname;
@@ -21,6 +25,7 @@ class MockRange {
     this.numCols = numCols;
   }
   setValues(values) {
+    this.sheet._touch();
     for (let r = 0; r < values.length; r++) {
       const rowIndex = this.startRow + r;
       if (!this.sheet.cells[rowIndex]) this.sheet.cells[rowIndex] = [];
@@ -72,14 +77,22 @@ class MockSheet {
   getRange(row, col, numRows = 1, numCols = 1) {
     return new MockRange(this, row, col, numRows, numCols);
   }
+  _touch() {
+    if (global.__ccStore) global.__ccStore.beforeMutate(this);
+  }
   appendRow(rowValues) {
+    this._touch();
     const nextRow = this.getLastRow() + 1;
     this.cells[nextRow] = {};
     rowValues.forEach((val, idx) => {
       this.cells[nextRow][idx + 1] = val;
     });
   }
+  deleteRows(rowIndex, howMany) {
+    for (let i = 0; i < howMany; i++) this.deleteRow(rowIndex);
+  }
   deleteRow(rowIndex) {
+    this._touch();
     delete this.cells[rowIndex];
     const newCells = {};
     Object.keys(this.cells).sort((a,b)=>Number(a)-Number(b)).forEach(k => {
@@ -97,12 +110,20 @@ class MockSheet {
 class MockSpreadsheet {
   constructor() { this.sheets = {}; }
   getSheetByName(name) { return this.sheets[name] || null; }
-  insertSheet(name) {
+  insertSheetRaw(name) {
     const s = new MockSheet(name);
     this.sheets[name] = s;
     return s;
   }
-  deleteSheet(sheet) { delete this.sheets[sheet.name]; }
+  insertSheet(name) {
+    const s = this.insertSheetRaw(name);
+    if (global.__ccStore) global.__ccStore.onSheetCreated(s);
+    return s;
+  }
+  deleteSheet(sheet) {
+    if (global.__ccStore) global.__ccStore.onSheetDeleted(sheet);
+    delete this.sheets[sheet.name];
+  }
   getSheets() { return Object.values(this.sheets); }
 }
 
@@ -121,19 +142,31 @@ global.Utilities = {
     hmac.update(value);
     return Array.from(hmac.digest());
   },
+  // Sama dengan GAS: memformat tanggal pada zona waktu yang diminta (GMT+7 / Asia/Jakarta)
   formatDate: (date, tz, fmt) => {
     const d = new Date(date);
-    const pad = n => n < 10 ? '0' + n : n;
-    const yyyy = d.getFullYear();
-    const MM = pad(d.getMonth() + 1);
-    const dd = pad(d.getDate());
-    const HH = pad(d.getHours());
-    const mm = pad(d.getMinutes());
-    const ss = pad(d.getSeconds());
-    if (fmt === "yyyy-MM-dd") return `${yyyy}-${MM}-${dd}`;
-    if (fmt === "yyyy-MM") return `${yyyy}-${MM}`;
-    return `${yyyy}${MM}${dd}-${HH}${mm}${ss}`;
+    if (isNaN(d.getTime())) return '';
+    let zone = String(tz || process.env.TZ || 'Asia/Jakarta');
+    const m = zone.match(/^GMT([+-])(\d{1,2})$/);
+    if (m) zone = (m[1] === '+' && m[2] === '7') ? 'Asia/Jakarta' : 'Etc/GMT' + (m[1] === '+' ? '-' : '+') + Number(m[2]);
+    let parts;
+    try {
+      parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+      }).formatToParts(d);
+    } catch (e) {
+      parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+      }).formatToParts(d);
+    }
+    const p = {};
+    parts.forEach(x => { p[x.type] = x.value; });
+    const tokens = { yyyy: p.year, MM: p.month, dd: p.day, HH: p.hour, mm: p.minute, ss: p.second };
+    return String(fmt || 'yyyyMMdd-HHmmss').replace(/yyyy|MM|dd|HH|mm|ss/g, t => tokens[t]);
   },
+  getUuid: () => crypto.randomUUID(),
   computeDigest: (algo, str) => {
     return Array.from(crypto.createHash('sha256').update(str).digest());
   },
@@ -183,50 +216,74 @@ loadBackendFile('AdminController.gs', 'AdminController');
 loadBackendFile('StorefrontService.gs', 'StorefrontService');
 loadBackendFile('WebAppRouter.gs', 'WebAppRouter');
 
-// Initialize Database & Default Accounts
-initializeCrocsCircleDatabase();
-
-// Update VND-DZAKI consignment terms to flat Rp10.000 store commission (matching other consignment partners)
+// ---------------------------------------------------------------------------
+// Persistent storage (PostgreSQL / PGlite) — lihat lib/persistence.js
+// ---------------------------------------------------------------------------
+const { createStore } = require('./lib/persistence.js');
+let store = null;
+let storeError = null;
 try {
-  const dzaki = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", "VND-DZAKI");
-  if (dzaki) {
-    DatabaseHelper.updateRowByPk("VENDORS", "vendor_id", "VND-DZAKI", {
-      fixed_vendor_share: 0,
-      default_consignment_fee: 10000,
-      consignment_fee_type: "FIXED_PER_UNIT",
-      min_selling_price: 0,
-      notes: "Partner konsinyasi & supplier stok CrocsCircle. Komisi toko Rp10.000/pasang.",
-      updated_at: new Date()
+  // Saat server.js di-require oleh skrip/tes lokal (bukan dijalankan langsung) tanpa DATABASE_URL,
+  // gunakan penyimpanan memori agar tes tidak menyentuh data asli.
+  const storeEnv = Object.assign({}, process.env);
+  if (!storeEnv.STORAGE && !storeEnv.DATABASE_URL && !IS_PRODUCTION && require.main !== module) storeEnv.STORAGE = 'memory';
+  store = createStore(activeSS, { rootDir: __dirname, env: storeEnv });
+  global.__ccStore = store;
+} catch (e) {
+  storeError = e;
+}
+
+function seedInitialAccounts() {
+  const users = DatabaseHelper.getAllRows("USERS");
+  if (users.length > 0) return;
+
+  // Seed pertama kali saja. Di produksi password WAJIB dari environment variables.
+  const devDefaults = !IS_PRODUCTION;
+  const owner1Pass = process.env.OWNER1_PASSWORD || (devDefaults ? "HafizOwner2026!" : "");
+  const owner2Pass = process.env.OWNER2_PASSWORD || (devDefaults ? "HaritsOwner2026!" : "");
+  const adminPass = process.env.ADMIN1_PASSWORD || (devDefaults ? "AdminOperasional2026!" : "");
+  if (!owner1Pass) {
+    console.error("[CrocsCircle] Database masih kosong: atur OWNER1_PASSWORD (dan OWNER2_PASSWORD, ADMIN1_PASSWORD) untuk membuat akun pertama.");
+    return;
+  }
+  try { AuthService.setupOwnerAccount("hafiz", "Hafiz Owner", owner1Pass); } catch (e) { console.error("Seed owner1:", e.message); }
+  if (owner2Pass) {
+    try { AuthService.setupOwnerAccount("harits", "Harits Owner", owner2Pass); } catch (e) { console.error("Seed owner2:", e.message); }
+  }
+  if (adminPass) {
+    try {
+      const login = AuthService.login("hafiz", owner1Pass);
+      if (login.success) AuthService.createAdminAccount(login.token, "admin1", "Admin Operasional", adminPass);
+    } catch (e) { console.error("Seed admin1:", e.message); }
+  }
+
+}
+
+let readyPromise = null;
+function ensureReady() {
+  if (storeError) return Promise.reject(storeError);
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      await store.init();
+      await store.run(async () => {
+        initializeCrocsCircleDatabase(); // idempoten: membuat tabel / kolom baru yang belum ada
+        seedInitialAccounts();
+        return { commit: true };
+      });
+    })().catch(err => {
+      readyPromise = null;
+      throw err;
     });
   }
-} catch (e) {}
-
-// Seed initial Owner 1 (Hafiz), Owner 2 (Harits), and Admin 1 (Admin Operasional)
-try {
-  AuthService.setupOwnerAccount("hafiz", "Hafiz Owner", "HafizOwner2026!");
-} catch (e) {}
-
-try {
-  AuthService.setupOwnerAccount("harits", "Harits Owner", "HaritsOwner2026!");
-} catch (e) {}
-
-try {
-  const hafizLogin = AuthService.login("hafiz", "HafizOwner2026!");
-  if (hafizLogin.success) {
-    AuthService.createAdminAccount(hafizLogin.token, "admin1", "Admin Operasional", "AdminOperasional2026!");
-  }
-} catch (e) {}
-
-// Clean Zero State: Mock/training data seeding is disabled so operations start fresh from 0.
-// Owner & Admin credentials, categories, and settings are preserved.
-/*
-loadBackendFile('SeedRealCrocsData.js', 'seedRealCrocsCircleData');
-try {
-  seedRealCrocsCircleData();
-} catch (e) {
-  console.error("Error seeding real data:", e);
+  return readyPromise;
 }
-*/
+
+// Mode memori (tes): siapkan database secara sinkron saat modul dimuat.
+if (store && store.kind === 'memory') {
+  initializeCrocsCircleDatabase();
+  seedInitialAccounts();
+  readyPromise = Promise.resolve();
+}
 
 // Static File Mime Types
 const MIME_TYPES = {
@@ -245,8 +302,10 @@ const MIME_TYPES = {
 
 // Google Apps Script Live Database Bridge Configuration
 const GAS_WEBAPP_URL = process.env.GAS_WEBAPP_URL || 'https://script.google.com/macros/s/AKfycbxBMxGcb-GtocX4hgmgfzsXP9IGgwluTlEttuPsJk0xIay5q3Rjx-TFRw2q2T9XM9QfkQ/exec';
-const ENABLE_GAS_SYNC = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1' || process.env.USE_GAS === 'true';
-const SESSION_SECRET = process.env.SESSION_SECRET || 'CrocsCircle_Stateless_Session_Secret_2026';
+// Mirror ke Google Sheets hanya bila diminta eksplisit (USE_GAS=true). Sumber data utama = PostgreSQL.
+const ENABLE_GAS_SYNC = process.env.USE_GAS === 'true';
+// Di produksi SESSION_SECRET wajib diatur; tanpa itu API menolak melayani (lihat dispatch()).
+const SESSION_SECRET = process.env.SESSION_SECRET || (IS_PRODUCTION ? '' : 'dev-only-session-secret-' + __dirname);
 
 let gasInitPromise = null;
 let gasSynced = false;
@@ -259,6 +318,7 @@ function createStatelessToken(user) {
     username: user.username,
     full_name: user.full_name,
     role: user.role,
+    iat: Date.now(),
     exp: user.expires_at ? new Date(user.expires_at).getTime() : (Date.now() + 8 * 60 * 60 * 1000)
   };
   const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -288,7 +348,11 @@ function resolveToken(rawToken) {
     }
     const internalToken = crypto.createHash('sha256').update(trimmed).digest('hex');
     const existingUser = DatabaseHelper.getRowByPk("USERS", "user_id", payload.user_id);
-    if (existingUser && existingUser.session_token !== internalToken) {
+    // Token hanya boleh "menghidupkan" sesi bila diterbitkan SETELAH pencabutan sesi terakhir
+    // (logout / ganti password / reset oleh Owner). Token lama tanpa iat tidak dihidupkan kembali.
+    const revokedAt = existingUser && existingUser.sessions_revoked_at ? new Date(existingUser.sessions_revoked_at).getTime() : 0;
+    const revivable = typeof payload.iat === 'number' && payload.iat > revokedAt;
+    if (existingUser && revivable && existingUser.session_token !== internalToken) {
       DatabaseHelper.updateRowByPk("USERS", "user_id", payload.user_id, {
         session_token: internalToken,
         session_expires_at: new Date(payload.exp)
@@ -340,7 +404,8 @@ function callGasProxy(payload, timeoutMs = 5000) {
 async function getGasServiceToken() {
   if (cachedGasToken && Date.now() < cachedGasTokenExp) return cachedGasToken;
   const gasUser = process.env.GAS_SYNC_USER || 'hafiz';
-  const gasPass = process.env.GAS_SYNC_PASS || 'HafizOwner2026!';
+  const gasPass = process.env.GAS_SYNC_PASS || '';
+  if (!gasPass) return null;
   const loginRes = await callGasProxy({ action: 'login', username: gasUser, password: gasPass }, 5000);
   if (loginRes && loginRes.success && loginRes.token) {
     cachedGasToken = loginRes.token;
@@ -412,16 +477,7 @@ async function initSyncFromGAS() {
                   size: v.size,
                   catalog_price: v.catalog_price
                 }, "SYSTEM_GAS_SYNC");
-                if (Number(v.available_stock) > 0) {
-                  const stk = DatabaseHelper.getRowByPk("STOK", "variant_id", v.variant_id);
-                  if (stk) {
-                    DatabaseHelper.updateRowByPk("STOK", "variant_id", v.variant_id, {
-                      owned_physical_stock: Number(v.available_stock),
-                      total_available_stock: Number(v.available_stock),
-                      updated_at: new Date()
-                    });
-                  }
-                }
+                // Stok TIDAK diimpor dari katalog: stok tanpa batch FIFO akan merusak HPP.
               });
             }
           } catch (e) {}
@@ -442,8 +498,17 @@ function ensureSyncedFromGAS() {
   return gasInitPromise;
 }
 
-const server = http.createServer(async (req, res) => {
-  const parsedUrl = url.parse(req.url, true);
+function parseRequestUrl(rawUrl) {
+  let u;
+  try { u = new URL(rawUrl || '/', 'http://localhost'); } catch (e) { u = new URL('/', 'http://localhost'); }
+  const query = Object.create(null);
+  for (const [k, v] of u.searchParams) query[k] = v;
+  const pathname = u.pathname || '/';
+  return { pathname, query };
+}
+
+async function handleRequest(req, res) {
+  const parsedUrl = parseRequestUrl(req.url);
   const pathname = parsedUrl.pathname;
 
   // -------------------------------------------------------------
@@ -568,6 +633,42 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 3b. POST /api/auth/change-password  { old_password, new_password, target_username? }
+    if (pathname === '/api/auth/change-password' && req.method === 'POST') {
+      getRequestBody(data => {
+        try {
+          const token = extractToken();
+          const result = AuthService.changePassword(token, data.old_password, data.new_password, data.target_username);
+          res.writeHead(200);
+          res.end(JSON.stringify(result));
+        } catch (e) {
+          const msg = e.message || String(e);
+          res.writeHead(msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 400);
+          res.end(JSON.stringify({ success: false, error: msg }));
+        }
+      });
+      return;
+    }
+
+    // 3c. POST /api/auth/create-admin { username, full_name, password }  |  POST /api/auth/user-active { username, active }  (Owner)
+    if ((pathname === '/api/auth/create-admin' || pathname === '/api/auth/user-active') && req.method === 'POST') {
+      getRequestBody(data => {
+        try {
+          const token = extractToken();
+          const result = pathname === '/api/auth/create-admin'
+            ? AuthService.createAdminAccount(token, String(data.username || ''), String(data.full_name || ''), String(data.password || ''))
+            : AuthService.setUserActive(token, data.username, data.active);
+          res.writeHead(200);
+          res.end(JSON.stringify(result));
+        } catch (e) {
+          const msg = e.message || String(e);
+          res.writeHead(msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 400);
+          res.end(JSON.stringify({ success: false, error: msg }));
+        }
+      });
+      return;
+    }
+
     // 4. GET /api/dashboard
     if (pathname === '/api/dashboard' && req.method === 'GET') {
       await ensureSyncedFromGAS();
@@ -650,7 +751,16 @@ const server = http.createServer(async (req, res) => {
             return;
           }
           const b64 = rawImage.includes(',') ? rawImage.split(',')[1] : rawImage;
-          const imgbbKey = process.env.IMGBB_API_KEY || "523d5e151a6dadfae29378f2124f3a68";
+          let imgbbKey = process.env.IMGBB_API_KEY || "";
+          if (!imgbbKey) {
+            const keyRow = DatabaseHelper.getRowByPk("PENGATURAN", "setting_key", "IMGBB_API_KEY");
+            imgbbKey = keyRow && keyRow.setting_value ? String(keyRow.setting_value).trim() : "";
+          }
+          if (!imgbbKey) {
+            res.writeHead(503);
+            res.end(JSON.stringify({ success: false, error: "IMGBB_API_KEY belum diatur di environment variables server." }));
+            return;
+          }
           const formBody = new URLSearchParams({ image: b64 });
           if (data.name) formBody.append('name', String(data.name).slice(0, 60));
           const postStr = formBody.toString();
@@ -903,6 +1013,21 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 10b. POST /api/stock/adjust (Koreksi stok / stock opname: hilang, rusak, selisih hitung — Owner Only)
+    if (pathname === '/api/stock/adjust' && req.method === 'POST') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Koreksi stok hanya untuk Owner." })); return; }
+      getRequestBody(data => {
+        try {
+          const r = InventoryService.adjustStock(data.variant_id, data.stock_category, data.quantity, data.reason, session.user.username,
+            { unitCost: data.unit_cost, vendorId: data.vendor_id });
+          res.writeHead(200); res.end(JSON.stringify(r));
+        } catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
+      return;
+    }
+
     // 11. GET /api/stock/movements
     if (pathname === '/api/stock/movements' && req.method === 'GET') {
       const token = extractToken();
@@ -1127,6 +1252,7 @@ const server = http.createServer(async (req, res) => {
         const allStocks = DatabaseHelper.getAllRows("STOK");
         const allLots = DatabaseHelper.getAllRows("BATCH_KONSINYASI", l => (l.status === "ACTIVE" || !l.status) && Number(l.remaining_qty) > 0);
         const allVendors = DatabaseHelper.getAllRows("VENDORS");
+        const ownedSources = InventoryService.listOwnedBatchSources();
 
         const prodMap = {};
         allProds.forEach(p => { prodMap[p.product_id] = p; });
@@ -1151,15 +1277,23 @@ const server = http.createServer(async (req, res) => {
 
           const varLots = allLots.filter(l => String(l.variant_id) === String(v.variant_id)).map(l => {
             const vnd = vendorMap[l.vendor_id] || {};
+            // Syarat efektif = syarat khusus lot (bila ada) menggantikan syarat vendor — fungsi yang sama dengan backend.
+            let share = 0, feeType = "FIXED_PER_UNIT", feeValue = 0, minPrice = 0, termsMissing = false;
+            try {
+              const eff = InventoryService.resolveEffectiveTerms(l, Object.assign({ vendor_id: l.vendor_id }, vnd));
+              share = eff.share; feeType = eff.feeType; feeValue = eff.fee;
+              minPrice = eff.minPrice > 0 ? eff.minPrice : (share > 0 ? share + (feeType === "PERCENTAGE" ? 0 : feeValue) : 0);
+            } catch (e) { termsMissing = true; }
             return {
               lot_id: l.consignment_lot_id,
               vendor_id: l.vendor_id,
               vendor_name: vnd.vendor_name || l.vendor_id,
               remaining_qty: Number(l.remaining_qty) || 0,
-              fixed_share: Number(vnd.fixed_vendor_share) || 0,
-              min_selling_price: Number(vnd.min_selling_price) || 0,
-              fee_type: vnd.consignment_fee_type,
-              fee_value: Number(vnd.default_consignment_fee)
+              fixed_share: share,
+              min_selling_price: minPrice,
+              fee_type: feeType,
+              fee_value: feeValue,
+              terms_missing: termsMissing
             };
           });
 
@@ -1176,7 +1310,8 @@ const server = http.createServer(async (req, res) => {
             owned_available_stock: ownedAvail,
             consignment_available_stock: consAvail,
             total_available_stock: ownedAvail + consAvail,
-            consignment_lots: varLots
+            consignment_lots: varLots,
+            owned_batches: ownedSources[v.variant_id] || []
           };
         });
 
@@ -1237,6 +1372,41 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(400);
         res.end(JSON.stringify({ success: false, error: err.message }));
       }
+      return;
+    }
+
+    // 24b. GET /api/po/prospects (Calon pembeli dari CRM, belum bayar)
+    if (pathname === '/api/po/prospects' && req.method === 'GET') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      try { res.writeHead(200); res.end(JSON.stringify(POService.listProspects())); }
+      catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      return;
+    }
+
+    // 24d. POST /api/po/prospect-add (Catat calon pembeli baru dari chat WA)
+    if (pathname === '/api/po/prospect-add' && req.method === 'POST') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      getRequestBody(data => {
+        try {
+          const result = POService.addProspect(Object.assign({}, data, { created_by: session.user.username }));
+          res.writeHead(200); res.end(JSON.stringify(result));
+        } catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
+      return;
+    }
+
+    // 24c. POST /api/po/prospect-stage (Ubah tahap prospek: TANYA / BELUM_BAYAR / JADI_PO / BATAL)
+    if (pathname === '/api/po/prospect-stage' && req.method === 'POST') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      getRequestBody(data => {
+        try {
+          const result = POService.updateProspectStage(data.prospect_id, data.stage, data.notes, session.user.username, data.converted_po_id);
+          res.writeHead(200); res.end(JSON.stringify(result));
+        } catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
       return;
     }
 
@@ -1339,7 +1509,7 @@ const server = http.createServer(async (req, res) => {
       }
       getRequestBody(data => {
         try {
-          const result = POService.fulfillPO(data.po_id, data.stock_category, session.user.username);
+          const result = POService.fulfillPO(data.po_id, data.stock_category, session.user.username, data.fulfillment_date, data.source_batch_id);
           res.writeHead(200);
           res.end(JSON.stringify(result));
         } catch (err) {
@@ -1631,6 +1801,40 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // GET /api/reports/balancing (arus kas kumulatif seperti "Sheet Balancing", Owner Only)
+    if (pathname === '/api/reports/balancing' && req.method === 'GET') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Balancing hanya untuk Owner." })); return; }
+      const qs = parseRequestUrl(req.url).query; const m = parseInt(qs.month, 10), y = parseInt(qs.year, 10);
+      if (!(m >= 1 && m <= 12) || !(y >= 2000 && y <= 2100)) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: "Parameter month/year tidak valid." })); return; }
+      res.writeHead(200); res.end(JSON.stringify(FinancialService.getCumulativeBalancing(m, y)));
+      return;
+    }
+
+    // GET /api/reports/monthly-summary (Ringkasan bulanan format sheet perusahaan, Owner Only)
+    if (pathname === '/api/reports/monthly-summary' && req.method === 'GET') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Ringkasan keuangan hanya untuk Owner." })); return; }
+      const qs = parseRequestUrl(req.url).query; const m = parseInt(qs.month, 10), y = parseInt(qs.year, 10);
+      if (!(m >= 1 && m <= 12) || !(y >= 2000 && y <= 2100)) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: "Parameter month/year tidak valid." })); return; }
+      res.writeHead(200); res.end(JSON.stringify(ClosingService.getMonthlySummary(m, y)));
+      return;
+    }
+
+    // GET /api/reports/overview (Ringkasan keuangan bahasa awam: kas 2 kantong → laba → bagi hasil → hutang/piutang, Owner Only)
+    if (pathname === '/api/reports/overview' && req.method === 'GET') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Ringkasan keuangan hanya untuk Owner." })); return; }
+      const qs = parseRequestUrl(req.url).query; const m = parseInt(qs.month, 10), y = parseInt(qs.year, 10);
+      if (!(m >= 1 && m <= 12) || !(y >= 2000 && y <= 2100)) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: "Parameter month/year tidak valid." })); return; }
+      try { res.writeHead(200); res.end(JSON.stringify(ClosingService.getFinancialOverview(m, y))); }
+      catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      return;
+    }
+
     // 36. GET /api/reports/income-statement (Laporan Laba Rugi Bulanan, Owner Only)
     if (pathname === '/api/reports/income-statement' && req.method === 'GET') {
       const token = extractToken();
@@ -1896,6 +2100,68 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // GET /api/closing/owner-ledger  |  POST /api/closing/talangan-reimburse  (Owner) — talangan & uang dipegang
+    if ((pathname === '/api/closing/owner-ledger' && req.method === 'GET') || ((pathname === '/api/closing/talangan-reimburse' || pathname === '/api/closing/owner-loan') && req.method === 'POST')) {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Hanya Owner." })); return; }
+      if (req.method === 'GET') {
+        try { res.writeHead(200); res.end(JSON.stringify(ClosingService.getOwnerLedger())); }
+        catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+        return;
+      }
+      getRequestBody(data => {
+        try {
+          const r = pathname === '/api/closing/owner-loan'
+            ? ClosingService.recordOwnerLoan(data.fund_type, data.amount, token, data.notes)
+            : ClosingService.reimburseOwnerTalangan(data.fund_type, data.amount, token, data.notes, data.date);
+          res.writeHead(200); res.end(JSON.stringify(r));
+        }
+        catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
+      return;
+    }
+
+    // POST /api/closing/emergency-income (Bunga / uang masuk langsung ke kantong Dana Darurat, Owner Only)
+    if (pathname === '/api/closing/emergency-income' && req.method === 'POST') {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Hanya Owner." })); return; }
+      getRequestBody(data => {
+        try { const r = ClosingService.recordEmergencyFundIncome(data.amount, token, data.notes, data.date); res.writeHead(200); res.end(JSON.stringify(r)); }
+        catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
+      return;
+    }
+
+    // POST /api/closing/emergency-usage (Pakai Dana Darurat untuk biaya yang sudah dicatat, Owner Only)
+    if (pathname === '/api/closing/emergency-usage' && req.method === 'POST') {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Hanya Owner." })); return; }
+      getRequestBody(data => {
+        try { const r = ClosingService.useEmergencyFund(data.amount, token, data.notes, data.date); res.writeHead(200); res.end(JSON.stringify(r)); }
+        catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
+      return;
+    }
+
+    // POST /api/closing/owner-repayment (Owner mentransfer balik uang perusahaan yang dipegangnya, Owner Only)
+    if (pathname === '/api/closing/owner-repayment' && req.method === 'POST') {
+      const token = extractToken();
+      const session = AuthService.validateSession(token);
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: "Sesi tidak valid." })); return; }
+      if (session.user.role !== 'OWNER') { res.writeHead(403); res.end(JSON.stringify({ success: false, error: "Hanya Owner." })); return; }
+      getRequestBody(data => {
+        try { const r = ClosingService.recordOwnerRepayment(data.fund_type, data.amount, token, data.notes, data.date); res.writeHead(200); res.end(JSON.stringify(r)); }
+        catch (err) { res.writeHead(400); res.end(JSON.stringify({ success: false, error: err.message })); }
+      });
+      return;
+    }
+
     // 45. POST /api/closing/fund-withdrawal (Pencatatan Penarikan Kas Fisik Owner/Darurat, Owner Only)
     if (pathname === '/api/closing/fund-withdrawal' && req.method === 'POST') {
       const token = extractToken();
@@ -1963,6 +2229,81 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // POST /api/vendors/update (Owner) — ubah data & syarat kesepakatan vendor
+    if (pathname === '/api/vendors/update' && req.method === 'POST') {
+      const token = extractToken();
+      getRequestBody(data => {
+        try {
+          const result = VendorService.updateVendor(String(data.vendor_id || ''), data, token);
+          res.writeHead(200);
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          const msg = err.message || String(err);
+          res.writeHead(msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 400);
+          res.end(JSON.stringify({ success: false, error: msg }));
+        }
+      });
+      return;
+    }
+
+    // GET /api/vendors/list (Owner & Admin) — daftar vendor + syarat kesepakatan
+    if (pathname === '/api/vendors/list' && req.method === 'GET') {
+      const session = AuthService.validateSession(extractToken());
+      if (!session.valid) { res.writeHead(401); res.end(JSON.stringify({ success: false, error: session.error })); return; }
+      const vendors = VendorService.getVendorList(parsedUrl.query.status || '');
+      res.writeHead(200);
+      res.end(JSON.stringify({ success: true, vendors: vendors }));
+      return;
+    }
+
+    // POST /api/consignment/lot-terms (Owner) — ubah syarat titip jual satu lot (berlaku untuk penjualan berikutnya)
+    if (pathname === '/api/consignment/lot-terms' && req.method === 'POST') {
+      const token = extractToken();
+      getRequestBody(data => {
+        try {
+          const result = InventoryService.updateConsignmentLotTerms(String(data.lot_id || ''), data, token);
+          res.writeHead(200);
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          const msg = err.message || String(err);
+          res.writeHead(msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 400);
+          res.end(JSON.stringify({ success: false, error: msg }));
+        }
+      });
+      return;
+    }
+
+    // GET /api/finance/other-cash  |  POST /api/finance/other-cash  |  POST /api/finance/other-cash/void  (Owner)
+    if (pathname === '/api/finance/other-cash' || pathname === '/api/finance/other-cash/void') {
+      const token = extractToken();
+      let owner;
+      try { owner = AuthService.requireOwner(token); } catch (e) {
+        const msg = e.message || String(e);
+        res.writeHead(msg.startsWith('401') ? 401 : 403); res.end(JSON.stringify({ success: false, error: msg })); return;
+      }
+      if (req.method === 'GET' && pathname === '/api/finance/other-cash') {
+        res.writeHead(200);
+        res.end(JSON.stringify(FinancialService.listOtherCashTransactions(parsedUrl.query)));
+        return;
+      }
+      if (req.method === 'POST') {
+        getRequestBody(data => {
+          try {
+            data.created_by = owner.username;
+            const result = pathname.endsWith('/void')
+              ? FinancialService.voidOtherCashTransaction(String(data.cash_tx_id || ''), data.reason, owner.username)
+              : FinancialService.recordOtherCashTransaction(data);
+            res.writeHead(200);
+            res.end(JSON.stringify(result));
+          } catch (err) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ success: false, error: err.message }));
+          }
+        });
+        return;
+      }
+    }
+
     // 46. POST /api/vendors/settlement (Eksekusi Pembayaran Kewajiban Konsinyasi Vendor, Owner Only)
     if (pathname === '/api/vendors/settlement' && req.method === 'POST') {
       const token = extractToken();
@@ -2015,7 +2356,7 @@ const server = http.createServer(async (req, res) => {
           username: u.username,
           full_name: u.full_name,
           role: u.role,
-          status: u.status
+          status: (u.is_active === false || String(u.is_active).toUpperCase() === 'FALSE') ? 'INACTIVE' : 'ACTIVE'
         }));
         res.writeHead(200);
         res.end(JSON.stringify({ success: true, settings: settingsMap, users: users }));
@@ -2043,6 +2384,12 @@ const server = http.createServer(async (req, res) => {
       getRequestBody(data => {
         try {
           const updates = data.settings || {};
+          const ALLOWED = { HPP_COST_BASIS: ["FULL", "MODAL_INSENTIF", "MODAL"], PO_REVENUE_RECOGNITION: ["DELIVERY", "SETTLEMENT"] };
+          Object.keys(ALLOWED).forEach(k => {
+            if (updates[k] === undefined) return;
+            updates[k] = String(updates[k]).trim().toUpperCase();
+            if (ALLOWED[k].indexOf(updates[k]) === -1) throw new Error("Nilai " + k + " tidak valid. Pilihan: " + ALLOWED[k].join(", "));
+          });
           const now = new Date();
           DatabaseHelper.withLock(30000, function() {
             Object.keys(updates).forEach(key => {
@@ -2088,10 +2435,16 @@ const server = http.createServer(async (req, res) => {
     reqPath = '/index.html';
   }
 
-  const filePath = path.join(PUBLIC_DIR, reqPath);
+  let decodedPath;
+  try { decodedPath = decodeURIComponent(reqPath); } catch (e) { decodedPath = null; }
+  const filePath = decodedPath === null ? null : path.resolve(PUBLIC_DIR, '.' + path.posix.normalize('/' + decodedPath.replace(/\\/g, '/')));
+  const relPath = filePath ? path.relative(PUBLIC_DIR, filePath).split(path.sep).join('/') : '';
+  const firstSeg = relPath.split('/')[0].toLowerCase();
+  const BLOCKED_TOP = new Set(['backend', 'lib', 'data', 'api', 'node_modules', 'server.js', 'package.json', 'package-lock.json', 'vercel.json']);
 
-  // Security check: ensure path is within PUBLIC_DIR
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  // Security check: path harus di dalam PUBLIC_DIR, dan kode server / file database / dotfile tidak boleh diunduh
+  if (!filePath || relPath.startsWith('..') || path.isAbsolute(relPath) ||
+      BLOCKED_TOP.has(firstSeg) || relPath.split('/').some(seg => seg.startsWith('.')) || /\.(gs|db|sqlite|env)$/i.test(relPath)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
     res.end('403 Forbidden');
     return;
@@ -2111,7 +2464,127 @@ const server = http.createServer(async (req, res) => {
     const stream = fs.createReadStream(filePath);
     stream.pipe(res);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Request dispatcher: setiap request API = 1 transaksi database (commit / rollback)
+// ---------------------------------------------------------------------------
+const NON_TRANSACTIONAL_ROUTES = new Set(['/api/imgbb-upload']);
+const ALWAYS_COMMIT_ROUTES = new Set(['/api/login', '/api/auth/login']); // simpan percobaan login gagal (lockout)
+const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || 25000);
+
+function readRawBody(req) {
+  if (req.body !== undefined || req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > 15 * 1024 * 1024) { reject(new Error('Body terlalu besar')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => { req.body = Buffer.concat(chunks).toString('utf8'); resolve(); });
+    req.on('error', reject);
+  });
+}
+
+function captureResponse(res) {
+  const orig = { writeHead: res.writeHead, write: res.write, end: res.end };
+  let status = null;
+  let headers = null;
+  const chunks = [];
+  let resolveDone;
+  const done = new Promise(r => { resolveDone = r; });
+  res.writeHead = function(code, a, b) {
+    status = code;
+    headers = (a && typeof a === 'object') ? a : ((b && typeof b === 'object') ? b : null);
+    return res;
+  };
+  res.write = function(chunk) { if (chunk) chunks.push(Buffer.from(chunk)); return true; };
+  res.end = function(chunk) {
+    if (chunk && typeof chunk !== 'function') chunks.push(Buffer.from(chunk));
+    resolveDone({ status: status || res.statusCode || 200, body: Buffer.concat(chunks).toString('utf8') });
+    return res;
+  };
+  function restore() { res.writeHead = orig.writeHead; res.write = orig.write; res.end = orig.end; }
+  return {
+    done,
+    flush(out) {
+      restore();
+      if (headers) res.writeHead(out.status, headers); else res.writeHead(out.status);
+      res.end(out.body);
+    },
+    fail(code, message) {
+      restore();
+      if (!res.headersSent) res.writeHead(code, { 'Content-Type': 'application/json; charset=UTF-8' });
+      res.end(JSON.stringify({ success: false, error: message }));
+    }
+  };
+}
+
+function sendJson(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=UTF-8', 'Access-Control-Allow-Origin': '*' });
+  res.end(JSON.stringify(obj));
+}
+
+async function dispatch(req, res) {
+  const pathname = parseRequestUrl(req.url).pathname;
+  const isApi = pathname.startsWith('/api/') || pathname === '/exec';
+  if (!isApi || req.method === 'OPTIONS') return handleRequest(req, res);
+
+  if (!SESSION_SECRET) {
+    return sendJson(res, 503, { success: false, error: 'SESSION_SECRET belum diatur di environment variables server.' });
+  }
+  try {
+    await ensureReady();
+  } catch (e) {
+    console.error('[CrocsCircle] Storage error:', e.message);
+    return sendJson(res, 503, { success: false, error: 'Database tidak tersedia: ' + e.message });
+  }
+  await readRawBody(req);
+
+  if (NON_TRANSACTIONAL_ROUTES.has(pathname)) return handleRequest(req, res);
+
+  let cap = null;
+  try {
+    const out = await store.run(async () => {
+      cap = captureResponse(res);
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Request melebihi batas waktu ' + REQUEST_TIMEOUT_MS + ' ms')), REQUEST_TIMEOUT_MS);
+      });
+      try {
+        await Promise.race([handleRequest(req, res), timeout]);
+        const result = await Promise.race([cap.done, timeout]);
+        let ok = result.status < 400;
+        try {
+          const json = JSON.parse(result.body);
+          if (json && json.success === false) ok = false;
+        } catch (e) {}
+        if (ALWAYS_COMMIT_ROUTES.has(pathname)) ok = result.status < 500;
+        return { commit: ok, value: result };
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+    cap.flush(out);
+  } catch (e) {
+    console.error('[CrocsCircle] Transaksi dibatalkan:', e && e.message);
+    if (cap) cap.fail(500, 'Transaksi dibatalkan, tidak ada data yang tersimpan: ' + (e && e.message));
+    else sendJson(res, 500, { success: false, error: e && e.message });
+  }
+}
+
+const server = http.createServer((req, res) => {
+  dispatch(req, res).catch(err => {
+    console.error(err);
+    if (!res.headersSent) sendJson(res, 500, { success: false, error: 'Internal error' });
+  });
 });
+server.ready = ensureReady;
+server.store = () => store;
 
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {
@@ -2122,6 +2595,7 @@ if (require.main === module) {
     console.log(`🔐 Admin Login Screen  : http://localhost:${PORT}/login.html`);
     console.log(`📊 Admin Portal        : http://localhost:${PORT}/admin.html`);
     console.log(`----------------------------------------------------`);
+    console.log(`💾 Storage             : ${store ? store.kind : 'ERROR - ' + (storeError && storeError.message)}`);
     console.log(`👤 Owner 1 Account     : hafiz   (Password configured securely)`);
     console.log(`👤 Owner 2 Account     : harits  (Password configured securely)`);
     console.log(`👤 Admin Account       : admin1  (Password configured securely)`);

@@ -52,6 +52,7 @@ async function verifySession() {
     // Init page data
     setDefaultDates();
     loadExpenseList();
+    loadEmergencyBalance();
   } catch (err) {
     window.location.href = 'login.html';
   }
@@ -100,7 +101,7 @@ function formatDate(isoStr) {
 
 function setDefaultDates() {
   const now = new Date();
-  const today = now.toISOString().split('T')[0];
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0]; // tanggal lokal (WIB)
   const dateInput = document.getElementById('expDate');
   if (dateInput) dateInput.value = today;
 
@@ -152,7 +153,9 @@ const CATEGORY_MAP = {
   'INTERNET': { label: '🌐 Internet', bg: '#E0F2FE', text: '#0369A1', border: '#BAE6FD' },
   'GAJI': { label: '👥 Gaji & Honor', bg: '#FDF2F8', text: '#BE185D', border: '#FBCFE8' },
   'KERUGIAN_PENIPUAN_VENDOR': { label: '⚠️ Rugi/Penipuan', bg: '#FEE2E2', text: '#B91C1C', border: '#FECACA' },
-  'LAIN_LAIN': { label: '📌 Lain-lain', bg: '#F8FAFC', text: '#64748B', border: '#E2E8F0' }
+  'LAIN_LAIN': { label: '📌 Lain-lain', bg: '#F8FAFC', text: '#64748B', border: '#E2E8F0' },
+  'ASET': { label: '🧰 Aset / Non-rutin', bg: '#EEF2FF', text: '#4338CA', border: '#C7D2FE' },
+  'MODAL': { label: '🏦 Beban ke Modal', bg: '#F5F5F4', text: '#44403C', border: '#D6D3D1' }
 };
 
 function checkForbiddenCategory() {
@@ -175,6 +178,10 @@ function resetExpenseForm() {
   document.getElementById('expPaidBy').value = '';
   document.getElementById('expDescription').value = '';
   document.getElementById('expNotes').value = '';
+  const ue = document.getElementById('expUseEmergency'); if (ue) ue.checked = false;
+  document.getElementById('expPaymentMethod').value = 'TRANSFER';
+  document.getElementById('expTalanganPerson').value = '';
+  onExpPayMethodChange();
   setDefaultDates();
   checkForbiddenCategory();
   hideAlert('expAlertBox');
@@ -217,6 +224,25 @@ function applyClientFilters() {
   renderExpensesTable(filtered);
 }
 
+let emergencyBalance = null;
+async function loadEmergencyBalance() {
+  const box = document.getElementById('expEmergencyBox');
+  if (!box || !currentUser || currentUser.role !== 'OWNER') return;
+  try {
+    const r = await fetch('/api/closing/fund-balances', { headers: { 'Authorization': 'Bearer ' + currentToken } });
+    const d = await r.json();
+    const b = d && d.fund_balances && d.fund_balances.balances;
+    if (b && b.DANA_DARURAT !== undefined) { emergencyBalance = Number(b.DANA_DARURAT) || 0; document.getElementById('expEmergencyBal').textContent = formatRp(emergencyBalance); }
+    box.style.display = 'block';
+  } catch (e) { /* tidak fatal */ }
+}
+
+function onExpPayMethodChange() {
+  const v = document.getElementById('expPaymentMethod').value;
+  document.getElementById('expTalanganBox').style.display = v.indexOf('TALANGAN_') === 0 ? 'block' : 'none';
+  document.getElementById('expTalanganPerson').style.display = v === 'TALANGAN_STAFF' ? 'block' : 'none';
+}
+
 async function submitCreateExpense() {
   hideAlert('expAlertBox');
   const btn = document.getElementById('createExpenseBtn');
@@ -224,15 +250,30 @@ async function submitCreateExpense() {
   const expDate = document.getElementById('expDate').value;
   const activity = document.getElementById('expActivity').value.trim();
   const amount = parseFloat(document.getElementById('expAmount').value) || 0;
-  const paymentMethod = document.getElementById('expPaymentMethod').value;
-  const paidBy = document.getElementById('expPaidBy').value.trim();
+  const methodSel = document.getElementById('expPaymentMethod').value;
+  let paymentMethod = methodSel;
+  let paidBy = document.getElementById('expPaidBy').value.trim();
+  let talanganBy = '';
+  if (methodSel.indexOf('TALANGAN_') === 0) {
+    paymentMethod = 'TALANGAN';
+    if (methodSel === 'TALANGAN_OWNER_1') { talanganBy = 'OWNER_1'; paidBy = paidBy || 'Uang pribadi Hafiz (talangan)'; }
+    else if (methodSel === 'TALANGAN_OWNER_2') { talanganBy = 'OWNER_2'; paidBy = paidBy || 'Uang pribadi Harits (talangan)'; }
+    else {
+      talanganBy = document.getElementById('expTalanganPerson').value.trim();
+      if (!talanganBy) { showAlert('expAlertBox', 'error', 'Isi nama admin / pegawai yang memakai uang pribadinya.'); return; }
+      paidBy = paidBy || ('Uang pribadi ' + talanganBy + ' (talangan)');
+    }
+  }
   const description = document.getElementById('expDescription').value.trim();
   const notes = document.getElementById('expNotes').value.trim();
+  const useEmergency = !!(document.getElementById('expUseEmergency') || {}).checked;
 
   if (!category) { showAlert('expAlertBox', 'error', 'Pilih kategori pengeluaran.'); return; }
   if (!expDate) { showAlert('expAlertBox', 'error', 'Tanggal pengeluaran wajib diisi.'); return; }
   if (!activity) { showAlert('expAlertBox', 'error', 'Aktivitas pengeluaran wajib diisi.'); return; }
   if (amount <= 0) { showAlert('expAlertBox', 'error', 'Jumlah pengeluaran harus berupa angka lebih dari 0.'); return; }
+  if (useEmergency && talanganBy) { showAlert('expAlertBox', 'error', 'Pilih salah satu: dibayar pakai Dana Darurat ATAU talangan uang pribadi.'); return; }
+  if (useEmergency && emergencyBalance !== null && amount > emergencyBalance) { showAlert('expAlertBox', 'error', 'Saldo Dana Darurat hanya ' + formatRp(emergencyBalance) + ' — tidak cukup untuk ' + formatRp(amount) + '.'); return; }
 
   btn.disabled = true;
   btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan...';
@@ -251,14 +292,26 @@ async function submitCreateExpense() {
         amount: amount,
         payment_method: paymentMethod,
         paid_by: paidBy,
+        talangan_by: talanganBy,
         description: description,
         notes: notes
       })
     });
     const data = await res.json();
     if (data.success) {
+      let extra = '';
+      if (useEmergency) {
+        try {
+          const ur = await fetch('/api/closing/emergency-usage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + currentToken },
+            body: JSON.stringify({ amount: amount, date: expDate, notes: 'Dipakai untuk ' + activity + ' (' + data.expense_id + ')' }) });
+          const ud = await ur.json();
+          extra = ud.success ? '<br>🛟 Dana Darurat terpakai ' + formatRp(amount) + ' — sisa ' + formatRp(ud.remaining_balance) + '.'
+                             : '<br>⚠️ Pengeluaran tersimpan, tapi Dana Darurat GAGAL dikurangi: ' + (ud.error || '') + '. Catat lewat Keuangan → Tutup Buku → Pakai Dana Darurat.';
+        } catch (e) { extra = '<br>⚠️ Dana Darurat gagal dikurangi (koneksi). Catat lewat Keuangan → Tutup Buku.'; }
+        loadEmergencyBalance();
+      }
       showAlert('expAlertBox', 'success',
-        '✅ Pengeluaran berhasil disimpan! ID: <strong>' + data.expense_id + '</strong> — Kategori: ' + data.category + ' — Nominal: ' + formatRp(data.amount));
+        '✅ Pengeluaran berhasil disimpan! ID: <strong>' + data.expense_id + '</strong> — Kategori: ' + data.category + ' — Nominal: ' + formatRp(data.amount) + extra);
       resetExpenseForm();
       loadExpenseList();
     } else {
@@ -295,11 +348,14 @@ async function loadExpenseList() {
       // Update KPI metrics (exclude VOID items from active count & average)
       const activeExpenses = expenses.filter(e => !e.is_void);
       const count = activeExpenses.length;
-      const avg = count > 0 ? Math.round(totalAmount / count) : 0;
-      document.getElementById('metricExpCount').textContent = count;
-      document.getElementById('metricExpTotal').textContent = formatRp(totalAmount);
-      const avgEl = document.getElementById('metricExpAvg');
-      if (avgEl) avgEl.textContent = formatRp(avg);
+      // Pisahkan biaya rutin (mengurangi laba) dari non-rutin (ASET / MODAL: keluar kas, tidak mengurangi laba bulanan)
+      const NON_ROUTINE = ['ASET', 'MODAL'];
+      const opsTotal = activeExpenses.filter(e => NON_ROUTINE.indexOf(String(e.category).toUpperCase()) === -1).reduce((a, e) => a + (Number(e.amount) || 0), 0);
+      const nonRoutineTotal = activeExpenses.filter(e => NON_ROUTINE.indexOf(String(e.category).toUpperCase()) !== -1).reduce((a, e) => a + (Number(e.amount) || 0), 0);
+      document.getElementById('metricExpTotal').textContent = formatRp(opsTotal);
+      document.getElementById('metricExpAll').textContent = formatRp(opsTotal + nonRoutineTotal);
+      document.getElementById('metricExpNonRoutine').textContent = formatRp(nonRoutineTotal);
+      document.getElementById('metricNonRoutineCard').style.display = nonRoutineTotal > 0 ? '' : 'none';
 
       let periodLabel = 'Semua Periode';
       if (month && year) {
@@ -308,11 +364,14 @@ async function loadExpenseList() {
       } else if (year) {
         periodLabel = 'Tahun ' + year;
       }
-      document.getElementById('metricExpPeriod').textContent = periodLabel;
+      const talTotal = activeExpenses.filter(e => String(e.payment_method).toUpperCase() === 'TALANGAN').reduce((a, e) => a + (Number(e.amount) || 0), 0);
+      document.getElementById('metricExpPeriod').textContent = count + ' catatan · ' + periodLabel + (talTotal > 0 ? ' · ' + formatRp(talTotal) + ' masih talangan (belum keluar dari rekening)' : '');
 
       if (expenses.length > 0) {
         document.getElementById('expTotalRow').style.display = 'flex';
         document.getElementById('expTotalAmount').textContent = formatRp(totalAmount);
+        const tl = document.getElementById('expTotalLabel');
+        if (tl) tl.textContent = 'Total semua pengeluaran (sesuai filter) — biaya rutin ' + formatRp(opsTotal) + ' + non-rutin ' + formatRp(nonRoutineTotal) + ':';
       } else {
         document.getElementById('expTotalRow').style.display = 'none';
       }
@@ -377,7 +436,7 @@ function renderExpensesTable(expenses) {
         </td>
         <td style="text-align: center; white-space: nowrap;">
           <span style="font-size: 0.74rem; background: #F8FAFC; border: 1px solid var(--border); padding: 2px 7px; border-radius: 4px; font-weight: 600; color: #475569;">
-            ${escapeHtml(e.payment_method || '—')}
+            ${escapeHtml(({ TRANSFER: 'Rekening', CASH: 'Tunai', TALANGAN: 'Talangan (uang pribadi)' })[e.payment_method] || e.payment_method || '—')}
           </span>
         </td>
         <td style="font-size: 0.82rem; font-weight: 600; color: var(--text-main); white-space: nowrap;">

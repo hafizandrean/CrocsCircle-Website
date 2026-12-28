@@ -154,6 +154,7 @@ const poCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 'POS
 
 // Initialize Database
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 const testResults = [];
 function runTest(name, fn) {
@@ -371,11 +372,12 @@ runTest("8, 9, & 10. PO Multi-Item, DP, Pelunasan, & Pengakuan Omzet Baku (Hanya
   if (settleRes.remaining_balance !== 0) throw new Error("Sisa tagihan harus 0");
   if (!settleRes.settlement_date) throw new Error("settlement_date wajib terisi tanggal pelunasan!");
 
-  // 4. Verifikasi Pengakuan Omzet Resmi: Sekarang omzet resmi November bertambah!
+  // 4. Aturan pengakuan: PO lunas yang BELUM diserahkan masih uang muka pelanggan (belum omzet).
   const omzetNovAfter = POService.getRecognizedMonthlyPO(11, 2026);
-  const found = omzetNovAfter.records.find(p => p.po_id === poTestId);
-  if (!found) throw new Error("PO lunas tidak ditemukan pada pengakuan omzet bulan November");
-  const sDate = new Date(found.settlement_date);
+  if (omzetNovAfter.records.find(p => p.po_id === poTestId)) {
+    throw new Error("PO lunas yang belum diserahkan tidak boleh diakui sebagai omzet");
+  }
+  const sDate = new Date(POService.getPOById(poTestId).po.settlement_date);
   if (isNaN(sDate.getTime()) || sDate.getDate() !== 15 || (sDate.getMonth() + 1) !== 11) {
     throw new Error("Tanggal settlement tidak sesuai tanggal pelunasan 15 November 2026!");
   }
@@ -391,9 +393,14 @@ runTest("11. Reservasi dan Fulfillment PO (Deduct Physical & Reserved Serentak)"
   const poData = POService.getPOById(poTestId);
 
   // Serahkan ke pelanggan (Fulfillment)
-  const fulfillRes = POService.fulfillPO(poTestId, "OWNED", "USR-OWNER-1");
+  const fulfillRes = POService.fulfillPO(poTestId, "OWNED", "USR-OWNER-1", new Date("2026-11-20T10:00:00"));
   if (!fulfillRes.success || fulfillRes.fulfillment_status !== "DELIVERED") {
     throw new Error("Fulfillment PO gagal");
+  }
+  // Setelah lunas (15 Nov) dan diserahkan (20 Nov) -> omzet diakui November
+  const recognizedNov = POService.getRecognizedMonthlyPO(11, 2026);
+  if (!recognizedNov.records.find(p => p.po_id === poTestId)) {
+    throw new Error("PO lunas & diserahkan harus diakui sebagai omzet November");
   }
 
   const updatedPO = POService.getPOById(poTestId);

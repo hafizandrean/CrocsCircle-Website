@@ -145,12 +145,22 @@ function renderDashboardMetrics(data) {
   }
 
   // 1. Operational KPIs (Both Owner & Admin) - Pemisahan Visual Fisik, Reservasi, dan Siap Jual
-  document.getElementById("kpiPhysicalStock").innerHTML = `${op.total_physical_stock || 0} <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span>`;
+  const sp = op.stock_split || null;
+  if (sp) {
+    const pairs = sp.footwear_owned + sp.footwear_consignment;
+    document.getElementById("kpiPhysicalStock").innerHTML = `${pairs} <span style="font-size: 0.9rem; font-weight: 500;">pasang</span>`;
+    const sub = document.getElementById("kpiPhysicalStockSub");
+    if (sub) sub.innerText = sp.footwear_owned + " milik toko + " + sp.footwear_consignment + " titipan vendor";
+    const acc = document.getElementById("kpiAccessoryStock");
+    if (acc) acc.innerHTML = `${sp.accessory_pcs} <span style="font-size: 0.9rem; font-weight: 500;">pcs</span>`;
+  } else {
+    document.getElementById("kpiPhysicalStock").innerHTML = `${op.total_physical_stock || 0} <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span>`;
+  }
   const reservedEl = document.getElementById("kpiReservedStock");
   if (reservedEl) {
-    reservedEl.innerHTML = `${op.total_reserved_stock || 0} <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span>`;
+    reservedEl.innerHTML = `${sp ? sp.footwear_reserved : (op.total_reserved_stock || 0)} <span style="font-size: 0.9rem; font-weight: 500;">${sp ? 'pasang' : 'Pcs'}</span>`;
   }
-  document.getElementById("kpiAvailableStock").innerHTML = `${op.total_available_stock || 0} <span style="font-size: 0.9rem; font-weight: 500;">Pcs</span>`;
+  document.getElementById("kpiAvailableStock").innerHTML = `${sp ? Math.max(0, sp.footwear_owned + sp.footwear_consignment - sp.footwear_reserved) : (op.total_available_stock || 0)} <span style="font-size: 0.9rem; font-weight: 500;">${sp ? 'pasang' : 'Pcs'}</span>`;
   document.getElementById("kpiActivePO").innerHTML = `${op.active_po_count || 0} <span style="font-size: 0.9rem; font-weight: 500;">PO</span>`;
   document.getElementById("kpiLowStock").innerHTML = `${op.low_stock_count || 0} <span style="font-size: 0.9rem; font-weight: 500;">Item</span>`;
 

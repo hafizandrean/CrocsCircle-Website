@@ -7,6 +7,9 @@ const PO_STATE = {
   variants: [],
   orders: [],
   currentPo: null,
+  prospects: [],
+  tab: "ALL",
+  convertingProspectId: null,
   searchDebounceTimer: null
 };
 
@@ -192,7 +195,7 @@ async function loadPOList() {
   const tableBody = document.getElementById("poTableBody");
   tableBody.innerHTML = `
     <tr>
-      <td colspan="10" style="text-align: center; padding: 3rem; color: var(--text-muted);">
+      <td colspan="8" style="text-align: center; padding: 3rem; color: var(--text-muted);">
         <i class="fa-solid fa-spinner fa-spin" style="font-size: 1.8rem; color: var(--accent); margin-bottom: 0.5rem;"></i>
         <p>Memuat daftar pesanan Pre-Order...</p>
       </td>
@@ -221,13 +224,20 @@ async function loadPOList() {
     const data = await res.json();
     if (!data.success) throw new Error(data.error || "Gagal mengambil data PO");
 
-    PO_STATE.orders = data.data || [];
+    PO_STATE.orders = data.pre_orders || data.data || [];
+    await loadProspects();
     renderPOMetrics(PO_STATE.orders);
-    renderPOTable(PO_STATE.orders);
+    if (!PO_STATE.tabFromHash) {
+      PO_STATE.tabFromHash = true;
+      const h = (location.hash || "").replace("#", "").toUpperCase();
+      const map = { PROSPEK: "PROSPECT", SELESAI: "DONE", BERJALAN: "RUNNING", DP: "DP", BELUMBAYAR: "UNPAID" };
+      if (map[h]) { setPoTab(map[h]); return; }
+    }
+    renderPoView();
   } catch (err) {
     tableBody.innerHTML = `
       <tr>
-        <td colspan="10" style="text-align: center; padding: 2rem; color: var(--danger);">
+        <td colspan="8" style="text-align: center; padding: 2rem; color: var(--danger);">
           <i class="fa-solid fa-circle-exclamation" style="font-size: 1.5rem; margin-bottom: 0.5rem;"></i>
           <p>Terjadi kesalahan saat memuat data: ${err.message}</p>
         </td>
@@ -236,43 +246,178 @@ async function loadPOList() {
   }
 }
 
+// Kelompok status yang mudah dibaca: DONE (lunas & diserahkan), CANCEL, DP (bayar sebagian),
+// UNPAID (belum bayar sama sekali), RUNNING = semua yang belum selesai & tidak batal.
+function poGroup(po) {
+  const isCancelled = po.fulfillment_status === "CANCELLED" || po.status === "CANCELLED";
+  if (isCancelled) return "CANCEL";
+  if (po.payment_status === "PAID" && po.fulfillment_status === "DELIVERED") return "DONE";
+  if (po.payment_status === "PARTIAL") return "DP";
+  return "UNPAID_OR_PAID_WAITING";
+}
+function poInTab(po, tab) {
+  const g = poGroup(po);
+  if (tab === "ALL") return true;
+  if (tab === "DONE") return g === "DONE";
+  if (tab === "CANCEL") return g === "CANCEL";
+  if (tab === "RUNNING") return g !== "DONE" && g !== "CANCEL";
+  if (tab === "DP") return g === "DP";
+  if (tab === "UNPAID") return g !== "CANCEL" && po.payment_status === "UNPAID";
+  return false;
+}
+// Catatan PO hasil impor: "Batch 3 · PJ: Hafiz | Group: POG-..." → tampilkan tanpa ID grup teknis
+function poMetaText(po) {
+  return String(po.notes || "").split("|").map(x => x.trim()).filter(x => x && !/^Group:/i.test(x)).join(" · ");
+}
+
+const PO_TAB_HINT = {
+  ALL: "Semua pesanan Pre-Order yang pernah dicatat, terbaru di atas.",
+  DONE: "Sudah lunas DAN sudah diserahkan ke pelanggan. Omzet & laba sudah masuk ke bulan selesainya.",
+  RUNNING: "Belum selesai: masih menunggu pembayaran, menunggu barang dari supplier, atau belum diserahkan.",
+  DP: "Pelanggan baru membayar sebagian (DP). Sisa tagihan ditagih saat barang siap.",
+  UNPAID: "Sudah tercatat sebagai PO tapi belum ada pembayaran sama sekali.",
+  CANCEL: "PO yang dibatalkan (beserta refund jika ada).",
+  PROSPECT: "Calon pembeli dari sheet CRM. Belum bayar, jadi belum dihitung sebagai PO."
+};
+
+function setPoTab(tab) {
+  PO_STATE.tab = tab;
+  document.querySelectorAll("#poTabs .po-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  renderPoView();
+}
+
+function renderPoView() {
+  const tab = PO_STATE.tab;
+  document.getElementById("poTabHint").innerText = PO_TAB_HINT[tab] || "";
+  ["ALL", "DONE", "RUNNING", "DP", "UNPAID", "CANCEL"].forEach(t => {
+    const el = document.getElementById("tabCount" + t);
+    if (el) el.innerText = PO_STATE.orders.filter(po => poInTab(po, t)).length;
+  });
+  const pc = document.getElementById("tabCountPROSPECT");
+  if (pc) pc.innerText = PO_STATE.prospects.filter(p => p.stage === "BELUM_BAYAR" || p.stage === "TANYA").length;
+  const isProspect = tab === "PROSPECT";
+  document.getElementById("poTableWrap").style.display = isProspect ? "none" : "";
+  document.getElementById("prospectWrap").style.display = isProspect ? "" : "none";
+  if (isProspect) renderProspectTable(); else renderPOTable(PO_STATE.orders.filter(po => poInTab(po, tab)));
+}
+
 function renderPOMetrics(orders) {
-  let activeCount = 0;
-  let totalDPAmount = 0;
-  let receivedCount = 0;
-  let recognizedOmzet = 0;
-
-  const currentYearMonth = new Date().toISOString().substring(0, 7); // YYYY-MM
-
+  let doneCount = 0, doneValue = 0, activeCount = 0, heldAmount = 0, receivable = 0;
+  let waitingPay = 0, waitingGoods = 0, waitingHandover = 0;
+  const debtors = [];
   orders.forEach(po => {
-    const isCancelled = po.fulfillment_status === "CANCELLED" || po.status === "CANCELLED";
-    const isDelivered = po.fulfillment_status === "DELIVERED" || po.status === "FULFILLED";
-
-    if (!isCancelled && !isDelivered) {
-      activeCount++;
-      // DP liability: paid amount for active POs that are not yet fully paid/settled
-      if (po.payment_status === "PARTIAL" || po.payment_status === "UNPAID") {
-        totalDPAmount += (Number(po.total_paid) || 0);
-      }
-    }
-
-    if (po.procurement_status === "RECEIVED" && !isDelivered && !isCancelled) {
-      receivedCount++;
-    }
-
-    // Omzet is ONLY recognized when payment_status === 'PAID' in the month of settlement_date
-    if (po.payment_status === "PAID" && po.settlement_date) {
-      const settlementYM = String(po.settlement_date).substring(0, 7);
-      if (settlementYM === currentYearMonth) {
-        recognizedOmzet += (Number(po.total_amount) || 0);
-      }
+    const g = poGroup(po);
+    if (g === "CANCEL") return;
+    const total = poTotal(po), paid = Number(po.total_paid) || 0, due = Math.max(0, total - paid);
+    if (g === "DONE") { doneCount++; doneValue += total; return; }
+    activeCount++;
+    heldAmount += paid;
+    if (due > 0) { receivable += due; debtors.push(po.customer_name); waitingPay++; }
+    if (po.fulfillment_status !== "DELIVERED") {
+      if (po.procurement_status === "RECEIVED") waitingHandover++; else waitingGoods++;
     }
   });
+  const parts = [];
+  if (waitingPay) parts.push(waitingPay + " menunggu bayar");
+  if (waitingGoods) parts.push(waitingGoods + " menunggu barang");
+  if (waitingHandover) parts.push(waitingHandover + " siap diserahkan");
+  document.getElementById("metricDoneCount").innerText = doneCount + " pesanan";
+  document.getElementById("metricDoneValue").innerText = formatRupiah(doneValue) + " sudah jadi omzet";
+  document.getElementById("metricActivePOCount").innerText = activeCount + " pesanan";
+  document.getElementById("metricActiveDetail").innerText = parts.join(" · ") || "tidak ada yang tertunda";
+  document.getElementById("metricTotalDPAmount").innerText = formatRupiah(heldAmount);
+  document.getElementById("metricReceivable").innerText = formatRupiah(receivable);
+  const uniq = Array.from(new Set(debtors));
+  document.getElementById("metricReceivableWho").innerText = uniq.length ? uniq.slice(0, 3).join(", ") + (uniq.length > 3 ? " +" + (uniq.length - 3) : "") : "semua sudah lunas";
+  const open = PO_STATE.prospects.filter(p => p.stage === "BELUM_BAYAR" || p.stage === "TANYA");
+  document.getElementById("metricProspectCount").innerText = open.length + " orang";
+  const pick = open.filter(p => p.stage === "BELUM_BAYAR").length;
+  document.getElementById("metricProspectDetail").innerText = pick + " sudah pilih barang · " + (open.length - pick) + " baru tanya";
+}
 
-  document.getElementById("metricActivePOCount").innerText = activeCount;
-  document.getElementById("metricTotalDPAmount").innerText = formatRupiah(totalDPAmount);
-  document.getElementById("metricReceivedPOCount").innerText = receivedCount;
-  document.getElementById("metricRecognizedOmzet").innerText = formatRupiah(recognizedOmzet);
+// Progres 4 langkah: bayar → pesan supplier → tiba → diserahkan
+function renderPoProgress(po) {
+  const total = poTotal(po), paid = Number(po.total_paid) || 0;
+  if (poGroup(po) === "CANCEL") return '<div class="po-steps"><i class="bad"></i><i class="bad"></i><i class="bad"></i><i class="bad"></i></div><div class="po-step-text" style="color:#991B1B;">Dibatalkan</div>';
+  const delivered = po.fulfillment_status === "DELIVERED";
+  const payCls = po.payment_status === "PAID" ? "on" : (paid > 0 ? "warn" : "");
+  const ordered = delivered || ["ORDERED", "IN_TRANSIT", "RECEIVED"].indexOf(po.procurement_status) !== -1;
+  const arrived = delivered || po.procurement_status === "RECEIVED";
+  let text, sub;
+  if (po.payment_status === "PAID" && delivered) { text = "Selesai"; sub = "Lunas & sudah diserahkan" + (po.fulfillment_date ? " " + formatDateIndo(po.fulfillment_date) : ""); }
+  else if (delivered) { text = "Sudah diserahkan, belum lunas"; sub = "Sisa " + formatRupiah(Math.max(0, total - paid)) + " masih ditagih"; }
+  else if (arrived) { text = "Barang sudah tiba"; sub = po.payment_status === "PAID" ? "Tinggal diserahkan" : "Tagih sisa lalu serahkan"; }
+  else if (ordered) { text = po.procurement_status === "IN_TRANSIT" ? "Barang dalam pengiriman" : "Sudah dipesan ke supplier"; sub = "Menunggu barang tiba"; }
+  else { text = paid > 0 ? "Sudah bayar, belum dipesan" : "Belum bayar"; sub = paid > 0 ? "Pesan ke supplier" : "Tunggu DP pelanggan"; }
+  return '<div class="po-steps" title="Bayar · Pesan · Tiba · Diserahkan"><i class="' + payCls + '"></i><i class="' + (ordered ? "on" : "") + '"></i><i class="' + (arrived ? "on" : "") + '"></i><i class="' + (delivered ? "on" : "") + '"></i></div>' +
+    '<div class="po-step-text">' + text + '</div><div class="po-step-sub">' + sub + '</div>';
+}
+
+async function loadProspects() {
+  try {
+    const res = await fetch("/api/po/prospects", { headers: { 'Authorization': `Bearer ${PO_STATE.token}` } });
+    const data = await res.json();
+    PO_STATE.prospects = data.success ? (data.prospects || []) : [];
+  } catch (e) { PO_STATE.prospects = []; }
+}
+
+const STAGE_LABEL = { BELUM_BAYAR: "Sudah pilih barang, belum bayar", TANYA: "Baru tanya", JADI_PO: "Sudah jadi PO", BATAL: "Tidak jadi" };
+
+function renderProspectTable() {
+  const body = document.getElementById("prospectTableBody");
+  const list = PO_STATE.prospects;
+  if (!list.length) {
+    body.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Belum ada calon pembeli. Klik <b>Catat Calon Pembeli Baru</b> di atas.</td></tr>';
+    return;
+  }
+  body.innerHTML = list.map(p => {
+    const phone = sanitizeWaPhone(p.customer_contact);
+    const open = p.stage === "BELUM_BAYAR" || p.stage === "TANYA";
+    const produk = [p.product_text, p.color, p.size].filter(Boolean).map(escapeHtml).join(" · ") || '<span style="color:var(--text-muted);">belum memilih</span>';
+    return `<tr style="border-bottom: 1px solid var(--border);${open ? "" : " opacity:0.6;"}">
+      <td><div style="font-weight:700;">${escapeHtml(p.batch || "-")}</div><div class="po-meta">${p.chat_date ? formatDateIndo(p.chat_date) : "-"}</div></td>
+      <td><div style="font-weight:700;">${escapeHtml(p.customer_name)}</div><div style="font-size:0.72rem;color:#0369A1;"><i class="fa-brands fa-whatsapp"></i> ${escapeHtml(p.customer_contact || "-")}</div></td>
+      <td>${produk}${p.status_text ? '<div class="po-meta">Catatan CRM: ' + escapeHtml(p.status_text) + '</div>' : ''}</td>
+      <td style="text-align:right;font-weight:700;">${Number(p.price) ? formatRupiah(Number(p.price)) : "-"}</td>
+      <td><span class="stage-pill stage-${p.stage}">${STAGE_LABEL[p.stage] || p.stage}</span>${p.converted_po_id ? '<div class="po-meta">' + escapeHtml(p.converted_po_id) + '</div>' : ''}</td>
+      <td>${escapeHtml(p.pj || "-")}</td>
+      <td style="text-align:center;"><div style="display:flex;gap:4px;justify-content:center;flex-wrap:wrap;">
+        ${phone ? `<a href="https://wa.me/${phone}" target="_blank" rel="noopener" title="Chat WhatsApp" style="background:#25D366;color:white;padding:4px 8px;border-radius:4px;font-size:0.72rem;"><i class="fa-brands fa-whatsapp"></i></a>` : ""}
+        ${open ? `<button onclick="convertProspect('${p.prospect_id}')" title="Pelanggan sudah bayar: buat PO" style="background:#15803D;color:white;border:none;padding:4px 8px;border-radius:4px;font-size:0.72rem;cursor:pointer;"><i class="fa-solid fa-arrow-right"></i> Jadikan PO</button>
+        <button onclick="setProspectStage('${p.prospect_id}','BATAL')" title="Tidak jadi beli" style="background:#F1F5F9;color:#991B1B;border:1px solid var(--border);padding:4px 8px;border-radius:4px;font-size:0.72rem;cursor:pointer;"><i class="fa-solid fa-xmark"></i></button>`
+        : `<button onclick="setProspectStage('${p.prospect_id}','${p.price ? "BELUM_BAYAR" : "TANYA"}')" title="Kembalikan ke daftar calon pembeli" style="background:#F1F5F9;border:1px solid var(--border);padding:4px 8px;border-radius:4px;font-size:0.72rem;cursor:pointer;"><i class="fa-solid fa-rotate-left"></i></button>`}
+      </div></td>
+    </tr>`;
+  }).join("");
+}
+
+async function setProspectStage(prospectId, stage, convertedPoId) {
+  try {
+    const res = await fetch("/api/po/prospect-stage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", 'Authorization': `Bearer ${PO_STATE.token}` },
+      body: JSON.stringify({ prospect_id: prospectId, stage: stage, converted_po_id: convertedPoId || "" })
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || "Gagal mengubah tahap prospek");
+    await loadProspects();
+    renderPOMetrics(PO_STATE.orders);
+    renderPoView();
+  } catch (err) { alert(err.message); }
+}
+
+function convertProspect(prospectId) {
+  const p = PO_STATE.prospects.find(x => x.prospect_id === prospectId);
+  if (!p) return;
+  openCreatePOModal();
+  PO_STATE.convertingProspectId = prospectId;
+  document.getElementById("newPoCustomerName").value = p.customer_name || "";
+  document.getElementById("newPoCustomerContact").value = p.customer_contact || "";
+  if (Number(p.price)) document.getElementById("newPoPrice").value = Number(p.price);
+  document.getElementById("newPoBatch").value = p.batch || "";
+  document.getElementById("newPoPj").value = /hafiz/i.test(p.pj || "") ? "Hafiz" : /harits/i.test(p.pj || "") ? "Harits" : "";
+  document.getElementById("newPoNotes").value = "Dari CRM: " + [p.product_text, p.color, p.size].filter(Boolean).join(" ");
+  calculatePoTotal();
 }
 
 function renderPOTable(orders) {
@@ -280,7 +425,7 @@ function renderPOTable(orders) {
   if (!orders || orders.length === 0) {
     tableBody.innerHTML = `
       <tr>
-        <td colspan="10" style="text-align: center; padding: 3rem; color: var(--text-muted);">
+        <td colspan="8" style="text-align: center; padding: 3rem; color: var(--text-muted);">
           <i class="fa-solid fa-folder-open" style="font-size: 2rem; margin-bottom: 0.5rem; color: #CBD5E1;"></i>
           <p>Belum ada data pesanan Pre-Order yang sesuai dengan filter.</p>
         </td>
@@ -320,7 +465,7 @@ function renderPOTable(orders) {
       fulBadge = `<span class="status-pill status-ful-cancelled"><i class="fa-solid fa-ban"></i> BATAL</span>`;
     }
 
-    const totalAmt = Number(po.total_amount) || 0;
+    const totalAmt = poTotal(po);
     const paidAmt = Number(po.total_paid) || 0;
     const remainingAmt = Math.max(0, totalAmt - paidAmt);
     const isCancelled = po.fulfillment_status === "CANCELLED" || po.status === "CANCELLED";
@@ -348,7 +493,7 @@ function renderPOTable(orders) {
     }
 
     // Procurement button (if not received and not cancelled)
-    if (po.procurement_status !== "RECEIVED" && !isCancelled) {
+    if (po.procurement_status !== "RECEIVED" && !isCancelled && !isDelivered) {
       actionButtons += `
         <button onclick="openProcurementModal('${po.po_id}')" title="Update Pengadaan Supplier" style="background: #0369A1; color: white; border: none; padding: 4px 8px; border-radius: 4px; font-size: 0.72rem; cursor: pointer;">
           <i class="fa-solid fa-truck"></i> Pengadaan
@@ -393,7 +538,7 @@ function renderPOTable(orders) {
           <div style="font-size: 0.72rem; color: var(--text-muted);">
             ${escapeHtml(po.color || "")} | ${escapeHtml(po.size || "")} (${po.quantity || 1} pcs)
           </div>
-          <div style="font-size: 0.68rem; color: #64748B;">SKU: ${escapeHtml(po.sku || "-")}</div>
+          ${poMetaText(po) ? `<div class="po-meta"><i class="fa-solid fa-tag"></i> ${escapeHtml(poMetaText(po))}</div>` : `<div class="po-meta">SKU: ${escapeHtml(po.sku || "-")}</div>`}
         </td>
         <td style="text-align: right; font-weight: 700; color: var(--primary);">
           ${formatRupiah(totalAmt)}
@@ -404,9 +549,7 @@ function renderPOTable(orders) {
         <td style="text-align: right; font-weight: 700; color: ${remainingAmt > 0 ? '#B45309' : '#059669'};">
           ${formatRupiah(remainingAmt)}
         </td>
-        <td style="text-align: center;">${paymentBadge}</td>
-        <td style="text-align: center;">${procBadge}</td>
-        <td style="text-align: center;">${fulBadge}</td>
+        <td style="min-width: 170px;">${renderPoProgress(po)}<div style="margin-top: 3px;">${paymentBadge}</div></td>
         <td style="text-align: center;">${actionButtons}</td>
       </tr>
     `;
@@ -417,20 +560,24 @@ function renderPOTable(orders) {
 // 4. MODAL 1: CREATE PRE-ORDER
 // ---------------------------------------------------------------------------
 function openCreatePOModal() {
+  PO_STATE.convertingProspectId = null;
   document.getElementById("newPoCustomerName").value = "";
   document.getElementById("newPoCustomerContact").value = "";
   document.getElementById("newPoVariantSelect").value = "";
   document.getElementById("newPoQuantity").value = "1";
   document.getElementById("newPoPrice").value = "0";
+  { const e = document.getElementById("newPoEstimatedHpp"); if (e) e.value = ""; }
   document.getElementById("newPoSupplier").value = "";
   document.getElementById("newPoNotes").value = "";
+  { const b = document.getElementById("newPoBatch"); if (b) b.value = ""; const pj = document.getElementById("newPoPj"); if (pj) pj.value = ""; }
+  fillPoFormLists();
   document.getElementById("newPoDpAmount").value = "0";
-  document.getElementById("newPoDpMethod").value = "TRANSFER_BCA";
+  document.getElementById("newPoDpMethod").value = "TRANSFER";
 
   // Target ETA: today + 10 days
   const etaDate = new Date();
   etaDate.setDate(etaDate.getDate() + 10);
-  document.getElementById("newPoEta").value = etaDate.toISOString().substring(0, 10);
+  document.getElementById("newPoEta").value = new Date(etaDate.getTime() - etaDate.getTimezoneOffset() * 60000).toISOString().substring(0, 10);
 
   calculatePoTotal();
   document.getElementById("createPOModal").style.display = "flex";
@@ -446,11 +593,15 @@ async function submitCreatePO() {
   const variantId = document.getElementById("newPoVariantSelect").value;
   const quantity = Number(document.getElementById("newPoQuantity").value) || 0;
   const agreedPrice = Number(document.getElementById("newPoPrice").value) || 0;
+  const estHppEl = document.getElementById("newPoEstimatedHpp");
+  const estimatedHppUnit = estHppEl && estHppEl.value !== "" ? Number(estHppEl.value) : "";
   const supplier = document.getElementById("newPoSupplier").value.trim();
   const targetEta = document.getElementById("newPoEta").value;
   const dpAmount = Number(document.getElementById("newPoDpAmount").value) || 0;
   const dpMethod = document.getElementById("newPoDpMethod").value;
-  const notes = document.getElementById("newPoNotes").value.trim();
+  const batchVal = (document.getElementById("newPoBatch")?.value || "").trim();
+  const pjVal = (document.getElementById("newPoPj")?.value || "").trim();
+  const notes = [batchVal, pjVal ? "PJ: " + pjVal : "", document.getElementById("newPoNotes").value.trim()].filter(Boolean).join(" · ");
 
   if (!customerName) {
     alert("Mohon masukkan nama pelanggan.");
@@ -480,6 +631,7 @@ async function submitCreatePO() {
       variant_id: variantId,
       quantity: quantity,
       agreed_price: agreedPrice,
+      estimated_hpp_unit: estimatedHppUnit,
       supplier_info: supplier,
       target_eta: targetEta,
       initial_dp: dpAmount,
@@ -504,6 +656,11 @@ async function submitCreatePO() {
 
     alert(`Pre-Order berhasil dibuat dengan No. PO: ${result.po_id}!`);
     closeCreatePOModal();
+    if (PO_STATE.convertingProspectId) {
+      const pid = PO_STATE.convertingProspectId;
+      PO_STATE.convertingProspectId = null;
+      await setProspectStage(pid, "JADI_PO", result.po_id || (result.items && result.items[0] && result.items[0].po_id) || "");
+    }
     await loadPOList();
 
   } catch (err) {
@@ -522,7 +679,7 @@ function openPaymentModal(poId) {
   if (!po) return;
   PO_STATE.currentPo = po;
 
-  const total = Number(po.total_amount) || 0;
+  const total = poTotal(po);
   const paid = Number(po.total_paid) || 0;
   const remaining = Math.max(0, total - paid);
 
@@ -540,7 +697,7 @@ function openPaymentModal(poId) {
   `;
 
   document.getElementById("poPaymentAmountInput").value = remaining > 0 ? remaining : 0;
-  document.getElementById("poPaymentMethodSelect").value = "TRANSFER_BCA";
+  document.getElementById("poPaymentMethodSelect").value = "TRANSFER";
   document.getElementById("poPaymentNotesInput").value = remaining > 0 ? "Pelunasan Pre-Order" : "Pembayaran PO";
 
   document.getElementById("paymentModal").style.display = "flex";
@@ -669,7 +826,7 @@ async function submitProcurementStatus() {
     // Jika status RECEIVED dan belum dialokasikan stok, tawarkan alokasi/reservasi otomatis
     if (selectedStatus === "RECEIVED") {
       try {
-        await fetch('/api/po/allocate', {
+        const allocRes = await fetch('/api/po/allocate', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -680,6 +837,10 @@ async function submitProcurementStatus() {
             stock_category: 'OWNED'
           })
         });
+        const allocJson = await allocRes.json();
+        if (!allocJson.success && !/sudah di-booking/.test(allocJson.error || "")) {
+          alert("Catatan: stok belum bisa di-booking untuk PO ini — " + (allocJson.error || "stok belum tersedia") + ". Booking dapat diulang setelah stok masuk.");
+        }
       } catch (allocErr) {
         console.warn("Stock allocation notice:", allocErr);
       }
@@ -700,12 +861,16 @@ async function submitProcurementStatus() {
 // ---------------------------------------------------------------------------
 // 7. MODAL 4: SERAH TERIMA BARANG (FULFILLMENT)
 // ---------------------------------------------------------------------------
+function poTotal(po) {
+  return Number(po.total_order !== undefined && po.total_order !== "" ? po.total_order : po.total_amount) || 0;
+}
+
 function openFulfillModal(poId) {
   const po = PO_STATE.orders.find(o => o.po_id === poId);
   if (!po) return;
   PO_STATE.currentPo = po;
 
-  const total = Number(po.total_amount) || 0;
+  const total = poTotal(po);
   const paid = Number(po.total_paid) || 0;
   const isPaid = po.payment_status === "PAID" || paid >= total;
 
@@ -877,7 +1042,7 @@ function generateWaText(type) {
   const po = PO_STATE.currentPo;
   if (!po) return;
 
-  const total = Number(po.total_amount) || 0;
+  const total = poTotal(po);
   const paid = Number(po.total_paid) || 0;
   const remaining = Math.max(0, total - paid);
   const etaStr = formatDateIndo(po.target_eta);
@@ -932,4 +1097,60 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+// Isi pilihan vendor & batch di form PO dari data yang sudah ada (bukan data contoh)
+async function fillPoFormLists() {
+  const batches = new Set();
+  PO_STATE.orders.forEach(po => { const m = String(po.notes || "").match(/(Pre Order Batch \d+|Batch \d+)/i); if (m) batches.add(m[1]); });
+  PO_STATE.prospects.forEach(p => { if (p.batch) batches.add(p.batch); });
+  const bl = document.getElementById("poBatchList");
+  if (bl) bl.innerHTML = Array.from(batches).sort().map(b => '<option value="' + escapeHtml(b) + '">').join("");
+  const vl = document.getElementById("poVendorList");
+  if (vl && !vl.dataset.loaded) {
+    try {
+      const res = await fetch("/api/vendors/list", { headers: { 'Authorization': `Bearer ${PO_STATE.token}` } });
+      const data = await res.json();
+      if (data.success) { vl.innerHTML = (data.vendors || []).map(v => '<option value="' + escapeHtml(v.vendor_name) + '">').join(""); vl.dataset.loaded = "1"; }
+    } catch (e) { /* daftar vendor opsional */ }
+  }
+}
+
+function setPoDpPreset(fraction) {
+  const qty = Number(document.getElementById("newPoQuantity").value) || 1;
+  const price = Number(document.getElementById("newPoPrice").value) || 0;
+  document.getElementById("newPoDpAmount").value = Math.round(qty * price * fraction);
+}
+
+// ===== Catat calon pembeli baru (CRM) =====
+function openProspectModal() {
+  ["prsName","prsWa","prsProduct","prsColor","prsSize","prsPrice","prsBatch","prsNotes"].forEach(id => { document.getElementById(id).value = ""; });
+  document.getElementById("prsStage").value = "TANYA";
+  document.getElementById("prsPj").value = "";
+  document.getElementById("prsDate").value = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  document.getElementById("prsAlert").style.display = "none";
+  if (typeof fillPoFormLists === "function") fillPoFormLists();
+  document.getElementById("prospectModal").style.display = "flex";
+}
+function closeProspectModal() { document.getElementById("prospectModal").style.display = "none"; }
+async function submitProspect() {
+  const alertEl = document.getElementById("prsAlert");
+  const v = id => document.getElementById(id).value.trim();
+  if (!v("prsName")) { alertEl.textContent = "Nama pelanggan wajib diisi."; alertEl.style.display = "block"; return; }
+  let wa = v("prsWa").replace(/[^0-9]/g, "");
+  if (wa.startsWith("62")) wa = "0" + wa.slice(2); else if (wa.startsWith("8")) wa = "0" + wa;
+  if (wa && !/^08\d{8,12}$/.test(wa)) { alertEl.textContent = "Nomor WA kurang tepat. Contoh: 081234567890."; alertEl.style.display = "block"; return; }
+  const btn = document.getElementById("prsSaveBtn"); btn.disabled = true;
+  try {
+    const res = await fetch("/api/po/prospect-add", { method: "POST", headers: { "Content-Type": "application/json", 'Authorization': `Bearer ${PO_STATE.token}` },
+      body: JSON.stringify({ customer_name: v("prsName"), customer_contact: wa, product_text: v("prsProduct"), color: v("prsColor"), size: v("prsSize"),
+        price: Number(v("prsPrice")) || 0, stage: v("prsStage"), chat_date: v("prsDate"), batch: v("prsBatch"), pj: v("prsPj"), notes: v("prsNotes") }) });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || "Gagal menyimpan");
+    closeProspectModal();
+    await loadProspects();
+    renderPOMetrics(PO_STATE.orders);
+    setPoTab("PROSPECT");
+  } catch (e) { alertEl.textContent = e.message; alertEl.style.display = "block"; }
+  finally { btn.disabled = false; }
 }

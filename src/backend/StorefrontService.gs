@@ -82,7 +82,7 @@ const StorefrontService = (function() {
           const consRes = Number(stk.consignment_reserved_stock) || 0;
           const consAvail = Math.max(0, consPhys - consRes);
 
-          const totalAvail = Number(stk.total_available_stock) || (ownedAvail + consAvail);
+          const totalAvail = ownedAvail + consAvail;
           prodTotalAvailable += totalAvail;
 
           const price = Number(v.catalog_price) || 0;
@@ -232,7 +232,7 @@ const StorefrontService = (function() {
       const consRes = Number(stk.consignment_reserved_stock) || 0;
       const consAvail = Math.max(0, consPhys - consRes);
 
-      const avail = Number(stk.total_available_stock) || (ownedAvail + consAvail);
+      const avail = ownedAvail + consAvail;
       totalAvailable += avail;
 
       return {

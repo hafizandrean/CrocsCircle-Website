@@ -221,7 +221,7 @@ function renderPosVariants() {
           </div>
           <div style="display: flex; gap: 0.3rem;">
             ${hasOwned ? `
-              <button onclick="addToPosCart('${v.variant_id}', 'OWNED')" class="admin-btn" style="padding: 0.3rem 0.6rem; font-size: 0.75rem; background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; border-radius: 4px; font-weight: 700; cursor: pointer;" title="Tambah dari Stok Sendiri (FIFO)">
+              <button onclick="addToPosCart('${v.variant_id}', 'OWNED')" class="admin-btn" style="padding: 0.3rem 0.6rem; font-size: 0.75rem; background: #E0F2FE; color: #0369A1; border: 1px solid #BAE6FD; border-radius: 4px; font-weight: 700; cursor: pointer;" title="Tambah dari stok milik toko">
                 + Stok Sendiri
               </button>
             ` : ''}
@@ -298,8 +298,13 @@ function addToPosCart(variantId, ownership = "OWNED", specificLotId = null) {
       vendor_id: vendorId,
       lot_id: lot ? lot.lot_id : null,
       vendor_name: lot ? lot.vendor_name : null,
+      // Stok sendiri: daftar batch per vendor (urutan FIFO); kosong = FIFO otomatis
+      owned_batches: ownership === "OWNED" ? (variant.owned_batches || []) : [],
+      source_batch_id: "",
       fixed_share: lot ? lot.fixed_share : 0,
       min_selling_price: lot ? lot.min_selling_price : 0,
+      fee_type: lot ? (lot.fee_type || "FIXED_PER_UNIT") : null,
+      fee_value: lot ? (Number(lot.fee_value) || 0) : 0,
       quantity: 1,
       max_stock: maxStock,
       catalog_price: variant.catalog_price,
@@ -334,52 +339,93 @@ function updatePosCartQty(index, newQty) {
   renderPosCart();
 }
 
+// Pendapatan toko per unit (dasar pembagian diskon kasir) — sama dengan rumus backend
+function storeRevenuePerUnit(item) {
+  const price = Number(item.actual_price) || 0;
+  if (item.item_ownership !== "CONSIGNMENT") return price;
+  if (item.fixed_share > 0) return Math.max(0, price - item.fixed_share);
+  const fee = Number(item.fee_value) || 0;
+  return item.fee_type === "PERCENTAGE" ? Math.round(price * fee / 100) : fee;
+}
+
+function cartStoreRevenue() {
+  return POS_STATE.cart.reduce((sum, it) => sum + storeRevenuePerUnit(it) * it.quantity, 0);
+}
+
 function updateItemPrice(index, newPrice) {
   const item = POS_STATE.cart[index];
   if (!item) return;
 
-  const price = parseFloat(newPrice);
-  if (isNaN(price) || price < 0) {
-    alert("Harga tidak valid.");
+  const price = Number(newPrice);
+  if (!isFinite(price) || price < 0 || !Number.isInteger(price)) {
+    alert("Harga harus rupiah bulat dan tidak negatif.");
     renderPosCart();
     return;
   }
 
-  // Validasi khusus titip jual vendor (Dzaki dll.)
-  if (item.item_ownership === "CONSIGNMENT" && item.fixed_share > 0) {
-    if (price < item.fixed_share) {
-      const defaultFee = 10000;
-      if (price < defaultFee) {
-        alert(`Harga jual tidak boleh lebih rendah dari insentif minimum toko (${formatRupiah(defaultFee)}).`);
+  item.owner_override_approval = false;
+  item.nego_mode = false;
+
+  if (item.item_ownership === "CONSIGNMENT") {
+    const share = Number(item.fixed_share) || 0;
+    const minPrice = Number(item.min_selling_price) || 0;
+    if (share > 0 && price < share) {
+      alert(`Harga ditolak: tidak boleh lebih rendah dari hak pokok vendor (${formatRupiah(share)}).`);
+      renderPosCart();
+      return;
+    }
+    if (share <= 0) {
+      const fee = item.fee_type === "PERCENTAGE" ? Math.round(price * (Number(item.fee_value) || 0) / 100) : (Number(item.fee_value) || 0);
+      if (price < fee) {
+        alert(`Harga ditolak: lebih kecil dari komisi toko (${formatRupiah(fee)}).`);
         renderPosCart();
         return;
       }
-
-      const vendorEstShare = Math.max(0, price - defaultFee);
-      const confirmNego = confirm(
-        `⚡ Otorisasi Nego Titip Jual (Owner):\n\n` +
-        `Customer menawar harga menjadi: ${formatRupiah(price)}\n` +
-        `(Di bawah kesepakatan standar: ${formatRupiah(item.fixed_share)})\n\n` +
-        `Sistem akan MENGUNCI keuntungan toko TETAP ${formatRupiah(defaultFee)}, dan sisa ${formatRupiah(vendorEstShare)} disetor ke partner.\n\n` +
-        `Setujui negosiasi harga ini?`
+    }
+    if (minPrice > 0 && price < minPrice) {
+      const storeGets = share > 0 ? price - share : storeRevenuePerUnit(Object.assign({}, item, { actual_price: price }));
+      const ok = confirm(
+        `⚡ Otorisasi Nego Titip Jual (khusus Owner):\n\n` +
+        `Harga nego: ${formatRupiah(price)} (minimum normal ${formatRupiah(minPrice)})\n` +
+        (share > 0 ? `Hak vendor tetap: ${formatRupiah(share)}\n` : "") +
+        `Pendapatan toko menjadi: ${formatRupiah(storeGets)}\n\n` +
+        `Transaksi hanya akan diterima server bila Anda login sebagai Owner. Lanjutkan?`
       );
-
-      if (!confirmNego) {
+      if (!ok) {
         renderPosCart();
         return;
       }
-
       item.owner_override_approval = true;
       item.nego_mode = true;
-      item.custom_incentive = defaultFee;
-      item.custom_vendor_share = vendorEstShare;
-    } else {
-      item.owner_override_approval = false;
-      item.nego_mode = false;
     }
   }
 
   item.actual_price = price;
+  renderPosCart();
+}
+
+// Pilih asal barang (vendor/batch) bila stok sendiri varian ini berasal dari lebih dari satu batch.
+// Default "FIFO otomatis" = batch paling lama masuk. Pilih batch tertentu bila pasangan fisik yang dijual diketahui asal vendornya.
+function renderOwnedBatchPicker(item, index) {
+  const batches = item.owned_batches || [];
+  if (batches.length === 0) return '';
+  const label = b => `${b.vendor_name}${b.purchase_date ? ' · masuk ' + b.purchase_date : ''} · sisa ${b.remaining_qty}`;
+  if (batches.length === 1) {
+    return `<div style="font-size: 0.68rem; color: var(--text-muted); margin-top: 3px;"><i class="fa-solid fa-truck-field"></i> ${escapeHtml(label(batches[0]))}</div>`;
+  }
+  return `
+    <div style="margin-top: 4px;">
+      <select onchange="updateItemSourceBatch(${index}, this.value)" title="Asal barang (vendor/batch) untuk HPP" style="font-size: 0.68rem; padding: 1px 3px; border: 1px solid var(--border); border-radius: 4px; max-width: 220px;">
+        <option value="" ${!item.source_batch_id ? 'selected' : ''}>Otomatis: stok paling lama (${escapeHtml(batches[0].vendor_name)})</option>
+        ${batches.map(b => `<option value="${escapeHtml(b.batch_id)}" ${item.source_batch_id === b.batch_id ? 'selected' : ''}>${escapeHtml(label(b))}</option>`).join('')}
+      </select>
+    </div>`;
+}
+
+function updateItemSourceBatch(index, batchId) {
+  const item = POS_STATE.cart[index];
+  if (!item) return;
+  item.source_batch_id = batchId || "";
   renderPosCart();
 }
 
@@ -422,13 +468,14 @@ function renderPosCart() {
               </span>
               ${item.nego_mode ? `
                 <div style="font-size: 0.68rem; color: #15803D; margin-top: 3px; font-weight: 700; background: #DCFCE7; padding: 2px 4px; border-radius: 4px; display: inline-block;">
-                  <i class="fa-solid fa-lock"></i> Laba Toko: Rp 10.000 | Setor Vendor: Rp ${(item.actual_price - 10000).toLocaleString('id-ID')}
+                  <i class="fa-solid fa-lock"></i> Laba Toko: ${formatRupiah(storeRevenuePerUnit(item))} | Setor Vendor: ${formatRupiah(item.actual_price - storeRevenuePerUnit(item))}
                 </div>
               ` : ''}
             ` : `
               <span class="ownership-pill ownership-owned" style="font-size: 0.65rem; padding: 1px 5px;">
                 Stok Sendiri
               </span>
+              ${renderOwnedBatchPicker(item, index)}
             `}
           </div>
         </td>
@@ -436,7 +483,7 @@ function renderPosCart() {
           <input type="number" min="1" max="${item.max_stock}" value="${item.quantity}" style="width: 48px; text-align: center; padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.8rem; font-weight: 700;" onchange="updatePosCartQty(${index}, this.value)">
         </td>
         <td style="text-align: right; padding: 8px 4px;">
-          <input type="number" step="5000" min="0" value="${item.actual_price}" style="width: 88px; text-align: right; padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.8rem; font-weight: 700;" onchange="updateItemPrice(${index}, this.value)">
+          <input type="number" step="1000" min="0" value="${item.actual_price}" style="width: 88px; text-align: right; padding: 2px 4px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.8rem; font-weight: 700;" onchange="updateItemPrice(${index}, this.value)">
         </td>
         <td style="text-align: center; padding: 8px 4px;">
           <button onclick="removeFromPosCart(${index})" style="background: none; border: none; color: var(--danger); cursor: pointer; padding: 2px 4px;" title="Hapus Item">
@@ -466,33 +513,25 @@ function updateCartCalculations() {
 
   if (shipping < 0) shipping = 0;
 
-  // Cek perlindungan diskon konsinyasi vendor:
-  // Diskon ditanggung CrocsCircle dan tidak boleh membuat penerimaan bersih di bawah hak vendor
-  if (discount > 0 && POS_STATE.cart.length > 0) {
-    const totalQty = POS_STATE.cart.reduce((sum, it) => sum + it.quantity, 0);
-    const discountPerUnit = totalQty > 0 ? (discount / totalQty) : 0;
+  // Keranjang / diskon berubah → transaksi baru (kunci idempotensi baru)
+  POS_STATE.pendingIdempotencyKey = null;
 
-    for (let it of POS_STATE.cart) {
-      if (it.item_ownership === "CONSIGNMENT" && it.fixed_share > 0) {
-        const netPerUnit = it.actual_price - discountPerUnit;
-        if (netPerUnit < it.fixed_share) {
-          // Warning indikator
-          document.getElementById("posSummaryOmzetPreview").innerText = "PERINGATAN: Diskon melanggar hak vendor!";
-          document.getElementById("posSummaryOmzetPreview").style.color = "#DC2626";
-        }
-      }
-    }
-  }
-
+  // Diskon kasir ditanggung toko: maksimal sebesar pendapatan toko (hak vendor tidak boleh terpotong)
+  const storeRevenue = cartStoreRevenue();
   const grandTotal = Math.max(0, subtotal - discount + shipping);
-  const netOperationalRevenue = Math.max(0, subtotal - discount); // Opsi A: Tanpa titipan ongkir!
+  const omzetToko = storeRevenue - discount; // Omzet CrocsCircle = pendapatan toko - diskon (ongkir bukan omzet)
 
   document.getElementById("posSummarySubtotal").innerText = formatRupiah(subtotal);
   document.getElementById("posSummaryGrandTotal").innerText = formatRupiah(grandTotal);
-  
+
   const omzetEl = document.getElementById("posSummaryOmzetPreview");
-  omzetEl.innerText = formatRupiah(netOperationalRevenue);
-  omzetEl.style.color = "#1E293B";
+  if (discount > storeRevenue) {
+    omzetEl.innerText = `PERINGATAN: Diskon melebihi pendapatan toko (${formatRupiah(storeRevenue)})!`;
+    omzetEl.style.color = "#DC2626";
+  } else {
+    omzetEl.innerText = formatRupiah(omzetToko);
+    omzetEl.style.color = "#1E293B";
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -506,28 +545,32 @@ async function submitPosTransaction() {
   const customerName = (document.getElementById("posCustomerName").value || "").trim() || "Pelanggan Langsung";
   const salesChannel = document.getElementById("posSalesChannel").value;
   const paymentMethod = document.getElementById("posPaymentMethod").value;
-  const cashierDiscount = parseFloat(document.getElementById("posDiscountInput").value) || 0;
-  const shippingCharge = parseFloat(document.getElementById("posShippingInput").value) || 0;
+  const cashierDiscount = Number(document.getElementById("posDiscountInput").value) || 0;
+  const shippingCharge = Number(document.getElementById("posShippingInput").value) || 0;
 
-  // Validasi perlindungan hak konsinyasi vendor
-  let subtotal = 0;
-  let totalQty = 0;
-  POS_STATE.cart.forEach(it => {
-    subtotal += (it.actual_price * it.quantity);
-    totalQty += it.quantity;
-  });
-
-  const discountPerUnit = totalQty > 0 ? (cashierDiscount / totalQty) : 0;
-  for (let it of POS_STATE.cart) {
-    if (it.item_ownership === "CONSIGNMENT" && it.fixed_share > 0 && !it.owner_override_approval) {
-      const netPerUnit = it.actual_price - discountPerUnit;
-      if (netPerUnit < it.fixed_share) {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = `<i class="fa-solid fa-cash-register"></i> Simpan Transaksi & Cetak Struk`;
-        return alert(`Transaksi DITOLAK: Diskon kasir menyebabkan harga bersih per unit untuk produk titip jual (${formatRupiah(netPerUnit)}) lebih rendah dari hak pokok vendor (${formatRupiah(it.fixed_share)}). Harap sesuaikan diskon.`);
-      }
-    }
+  if (!Number.isInteger(cashierDiscount) || cashierDiscount < 0 || !Number.isInteger(shippingCharge) || shippingCharge < 0) {
+    return alert("Diskon dan ongkir harus rupiah bulat dan tidak negatif.");
   }
+
+  // Diskon ditanggung toko: tidak boleh melebihi pendapatan toko (hak vendor titip jual tidak boleh terpotong)
+  const storeRevenue = cartStoreRevenue();
+  if (cashierDiscount > storeRevenue) {
+    return alert(`Transaksi DITOLAK: Diskon kasir (${formatRupiah(cashierDiscount)}) melebihi pendapatan toko dari keranjang ini (${formatRupiah(storeRevenue)}). Hak vendor titip jual tidak boleh terpotong diskon. Untuk barang titipan gunakan nego harga per item.`);
+  }
+
+  if (paymentMethod === "DITERIMA_VENDOR") {
+    const vendors = new Set(POS_STATE.cart.map(it => it.item_ownership === "CONSIGNMENT" ? it.vendor_id : "__OWNED__"));
+    if (vendors.has("__OWNED__") || vendors.size !== 1) {
+      return alert("Metode 'Uang diterima langsung oleh vendor' hanya untuk keranjang berisi barang titipan dari SATU vendor.");
+    }
+    if (cashierDiscount > 0 || shippingCharge > 0) {
+      return alert("Penjualan dengan uang diterima vendor tidak boleh memakai diskon kasir atau titipan ongkir.");
+    }
+    if (!confirm("Uang pembeli diterima langsung oleh vendor. Kas toko TIDAK bertambah; bagian toko dicatat sebagai piutang ke vendor. Lanjutkan?")) return;
+  }
+
+  // Kunci idempotensi dipertahankan sampai transaksi sukses: klik ulang / retry jaringan tidak membuat transaksi ganda
+  if (!POS_STATE.pendingIdempotencyKey) POS_STATE.pendingIdempotencyKey = generateUUID();
 
   const submitBtn = document.getElementById("posSubmitSaleBtn");
   submitBtn.disabled = true;
@@ -541,7 +584,7 @@ async function submitPosTransaction() {
     payment_method: paymentMethod,
     cashier_discount: cashierDiscount,
     shipping_charge: shippingCharge,
-    idempotency_key: generateUUID(),
+    idempotency_key: POS_STATE.pendingIdempotencyKey,
     created_by: POS_STATE.user.username || "KASIR",
     notes: `Transaksi POS Kasir (${paymentMethod})`,
     owner_override_approval: POS_STATE.cart.some(it => it.owner_override_approval),
@@ -551,6 +594,7 @@ async function submitPosTransaction() {
       variant_id: it.variant_id,
       item_ownership: it.item_ownership,
       vendor_id: it.vendor_id || undefined,
+      batch_id: it.item_ownership === "OWNED" && it.source_batch_id ? it.source_batch_id : undefined,
       quantity: it.quantity,
       actual_price: it.actual_price,
       owner_override_approval: it.owner_override_approval || undefined
@@ -573,6 +617,7 @@ async function submitPosTransaction() {
     }
 
     // Transaksi Berhasil!
+    POS_STATE.pendingIdempotencyKey = null;
     const sale = result.sale;
     const details = result.details || [];
 
@@ -608,18 +653,19 @@ function showReceiptModal(sale, details) {
   const modal = document.getElementById("receiptModal");
 
   let subtotal = 0;
+  const unitPrice = d => Number(d.selling_price !== undefined && d.selling_price !== "" ? d.selling_price : d.actual_price) || 0;
   details.forEach(d => {
-    subtotal += (Number(d.actual_price) * Number(d.quantity));
+    subtotal += unitPrice(d) * Number(d.quantity);
   });
 
-  const discount = Number(sale.cashier_discount) || 0;
+  const discount = Number(sale.discount_amount !== undefined && sale.discount_amount !== "" ? sale.discount_amount : sale.cashier_discount) || 0;
   const shipping = Number(sale.shipping_charge) || 0;
-  const grandTotal = Number(sale.gross_customer_payment) || (subtotal - discount + shipping);
-  const netRevenue = Number(sale.net_operational_revenue) || (subtotal - discount);
+  const grandTotal = sale.gross_customer_payment !== undefined ? Number(sale.gross_customer_payment) : (subtotal - discount + shipping);
+  const netRevenue = sale.net_operational_revenue !== undefined ? Number(sale.net_operational_revenue) : (subtotal - discount);
 
   let itemsHtml = "";
   details.forEach(d => {
-    const itemSubtotal = Number(d.actual_price) * Number(d.quantity);
+    const itemSubtotal = unitPrice(d) * Number(d.quantity);
     itemsHtml += `
       <div style="display: flex; justify-content: space-between; margin-bottom: 0.2rem;">
         <div>${escapeHtml(d.variant_id)} x${d.quantity}</div>

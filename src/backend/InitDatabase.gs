@@ -32,7 +32,8 @@ const CROCS_SCHEMA_V120 = [
       "vendor_id", "vendor_name", "contact_person", "phone", "address",
       "cooperation_type", "consignment_fee_type", "default_consignment_fee",
       "purchase_incentive_default", "fixed_vendor_share",
-      "min_selling_price", "status", "notes", "created_at", "updated_at"
+      "min_selling_price", "status", "notes", "created_at", "updated_at",
+      "sale_incentive_schedule"
     ]
   },
   {
@@ -49,7 +50,7 @@ const CROCS_SCHEMA_V120 = [
     headers: [
       "movement_id", "movement_date", "variant_id", "stock_category",
       "movement_type", "quantity", "reference_type", "reference_id",
-      "notes", "created_by", "created_at"
+      "notes", "created_by", "created_at", "value_amount"
     ]
   },
   {
@@ -59,7 +60,8 @@ const CROCS_SCHEMA_V120 = [
       "customer_name", "payment_method", "payment_status",
       "gross_customer_payment", "owned_sales_amount", "vendor_incentive_amount",
       "net_operational_revenue", "total_hpp", "gross_profit",
-      "idempotency_key", "notes", "created_by", "created_at"
+      "idempotency_key", "notes", "created_by", "created_at",
+      "product_subtotal", "discount_amount", "shipping_charge", "collected_by_vendor"
     ]
   },
   {
@@ -70,7 +72,7 @@ const CROCS_SCHEMA_V120 = [
       "hpp_unit", "vendor_payable_unit", "crocs_incentive_unit",
       "subtotal", "total_hpp", "total_vendor_payable",
       "total_crocs_incentive", "vendor_paid_amount",
-      "vendor_remaining_payable", "settlement_status"
+      "vendor_remaining_payable", "settlement_status", "line_discount"
     ]
   },
   {
@@ -80,7 +82,8 @@ const CROCS_SCHEMA_V120 = [
       "variant_id", "item_ownership", "vendor_id", "batch_id", "reference_id",
       "quantity", "refund_amount", "hpp_reversal",
       "crocs_incentive_reversal", "vendor_payable_reversal",
-      "reason", "created_by", "created_at"
+      "reason", "created_by", "created_at",
+      "discount_reversal", "revenue_reversal"
     ]
   },
   {
@@ -88,7 +91,8 @@ const CROCS_SCHEMA_V120 = [
     headers: [
       "settlement_id", "settlement_date", "vendor_id", "total_gross_payable",
       "total_claims_deducted", "total_net_payout", "payment_method",
-      "bank_reference", "receipt_url", "notes", "created_by", "created_at"
+      "bank_reference", "receipt_url", "notes", "created_by", "created_at",
+      "idempotency_key"
     ]
   },
   {
@@ -113,7 +117,9 @@ const CROCS_SCHEMA_V120 = [
       "variant_id", "quantity", "selling_price", "total_order",
       "supplier", "estimated_arrival", "payment_status",
       "procurement_status", "fulfillment_status", "settlement_date",
-      "allocated_hpp", "hpp_status", "notes", "created_by"
+      "allocated_hpp", "hpp_status", "notes", "created_by",
+      "reserved_qty", "reserved_category", "fulfillment_date", "cancelled_at",
+      "estimated_hpp"
     ]
   },
   {
@@ -135,7 +141,8 @@ const CROCS_SCHEMA_V120 = [
     name: "DETAIL_PEMBELIAN",
     headers: [
       "purchase_detail_id", "purchase_id", "variant_id", "quantity",
-      "remaining_qty", "base_unit_cost", "vendor_incentive", "shipping_cost_allocation", "unit_cost", "subtotal"
+      "remaining_qty", "base_unit_cost", "vendor_incentive", "shipping_cost_allocation", "unit_cost", "subtotal",
+      "remaining_cost"
     ]
   },
   {
@@ -197,7 +204,7 @@ const CROCS_SCHEMA_V120 = [
       "user_id", "username", "password_hash", "role",
       "full_name", "is_active", "failed_attempts", "locked_until",
       "session_token", "session_expires_at", "last_login_at",
-      "created_at", "updated_at"
+      "created_at", "updated_at", "sessions_revoked_at"
     ]
   },
   {
@@ -221,11 +228,40 @@ const CROCS_SCHEMA_V120 = [
     ]
   },
   {
+    name: "KAS_LAIN",
+    headers: [
+      "cash_tx_id", "tx_date", "tx_type", "amount", "description",
+      "account", "reference", "status", "void_reason", "created_by", "created_at"
+    ]
+  },
+  {
     name: "BATCH_KONSINYASI",
     headers: [
       "consignment_lot_id", "vendor_id", "variant_id",
       "received_qty", "remaining_qty", "received_date",
-      "reference_id", "created_by", "status"
+      "reference_id", "created_by", "status",
+      "vendor_share_unit", "incentive_unit", "updated_at",
+      "fee_type", "min_selling_price"
+    ]
+  },
+  {
+    // Calon pembeli dari CRM (belum bayar) — terpisah dari PRE_ORDER supaya tidak dihitung sebagai tagihan / omzet
+    name: "PROSPEK_PO",
+    headers: [
+      "prospect_id", "batch", "customer_name", "customer_contact", "product_text", "color", "size",
+      "price", "paid", "status_text", "pj", "chat_date", "stage", "notes", "converted_po_id",
+      "created_by", "created_at", "updated_at"
+    ]
+  },
+  {
+    // Insentif ke vendor per pasang barang BELI PUTUS yang terjual (mis. Dzaki 20.000 s.d. 8 Nov, 10.000 mulai 9 Nov).
+    // Satu baris per penjualan / penyerahan PO (baris negatif = retur). Tagihannya dikumpulkan per bulan di
+    // PEMBELIAN_STOK (purchase_id INS-<vendor>-<yyyyMM>) supaya dibayar lewat menu Pembelian seperti faktur biasa.
+    name: "INSENTIF_VENDOR",
+    headers: [
+      "incentive_id", "incentive_date", "vendor_id", "source_type", "source_id", "source_detail_id",
+      "variant_id", "purchase_id", "purchase_detail_id", "quantity", "rate_unit", "amount",
+      "bill_id", "status", "notes", "created_by", "created_at"
     ]
   }
 ];
@@ -299,13 +335,14 @@ function seedDefaultVendors() {
       phone: "-",
       address: "-",
       cooperation_type: "BOTH", // SELLER_FOR_VENDOR & BUY_STOCK_FROM_VENDOR
+      // Syarat titip jual & insentif TIDAK diisi default: diatur per kesepakatan (master vendor / per lot / per faktur).
       consignment_fee_type: "FIXED_PER_UNIT",
-      default_consignment_fee: 10000,
-      purchase_incentive_default: 10000,
-      fixed_vendor_share: 270000,
-      min_selling_price: 280000,
+      default_consignment_fee: "",
+      purchase_incentive_default: 0,
+      fixed_vendor_share: 0,
+      min_selling_price: 0,
       status: "ACTIVE",
-      notes: "Partner konsinyasi & supplier stok CrocsCircle. Hak Dzaki Rp270k/unit, Insentif jual Rp10k/unit, Floor jual Rp280k/unit, Insentif beli Rp10k/unit.",
+      notes: "Partner konsinyasi & supplier stok CrocsCircle. Syarat bagi hasil diatur per kesepakatan (per lot / per faktur).",
       created_at: now,
       updated_at: now
     });
@@ -332,7 +369,9 @@ function seedDefaultSettings() {
       { setting_key: "RETAINED_PERCENTAGE", setting_value: "50", description: "Persentase Alokasi Laba Bersih Keuntungan Ditahan (%)", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "HPP_VALUATION_METHOD", setting_value: "FIFO", description: "Metode Penentuan HPP Multi-Batch (FIFO)", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "MINIMUM_STOCK_ALERT", setting_value: "2", description: "Ambang batas stok minimum untuk peringatan", updated_by: "SYSTEM", updated_at: now },
-      { setting_key: "CURRENCY_SYMBOL", setting_value: "Rp", description: "Simbol Mata Uang", updated_by: "SYSTEM", updated_at: now }
+      { setting_key: "CURRENCY_SYMBOL", setting_value: "Rp", description: "Simbol Mata Uang", updated_by: "SYSTEM", updated_at: now },
+      { setting_key: "LOSS_CARRYFORWARD", setting_value: "TRUE", description: "Rugi periode sebelumnya ditutup dulu sebelum laba dibagikan (TRUE/FALSE)", updated_by: "SYSTEM", updated_at: now },
+      { setting_key: "PO_REVENUE_RECOGNITION", setting_value: "DELIVERY", description: "Pengakuan omzet PO: DELIVERY (lunas & diserahkan, standar akuntansi) atau SETTLEMENT (saat lunas)", updated_by: "SYSTEM", updated_at: now }
     ];
     defaults.forEach(s => DatabaseHelper.insertRow("PENGATURAN", s));
     Logger.log("Pengaturan default berhasil diisikan.");

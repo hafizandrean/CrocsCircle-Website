@@ -262,7 +262,7 @@ const inv = InventoryService.createPurchaseInvoice({
 assert(inv.success === true, "Faktur pembelian berhasil dibuat");
 assert(inv.payment_status === "UNPAID", "Kriteria 1: Status pembayaran faktur baru adalah UNPAID");
 assert(inv.receiving_status === "UNRECEIVED", "Status penerimaan fisik faktur baru adalah UNRECEIVED");
-assert(inv.total_purchase === 2050000, "Total tagihan = Subtotal (2.000.000) + Ongkir (50.000) = Rp2.050.000");
+assert(inv.total_purchase === 2150000, "Total tagihan = 10 x (200.000 + insentif 10.000) + Ongkir 50.000 = Rp2.150.000");
 
 // Verifikasi fisik gudang: Stok fisik tetap 0
 const stockInit = InventoryService.getStock("VAR-REV-01");
@@ -392,7 +392,8 @@ const purchaseExpenseMatches = expensesTable.filter(e =>
 );
 assert(purchaseExpenseMatches.length === 0, "Tabel PENGELUARAN 100% bersih dari transaksi pembelian stok");
 
-const incomeRev = FinancialService.calculateMonthlyIncomeStatement(11, 2026);
+// Penjualan di atas tanpa transaction_date (= hari ini), jadi diperiksa pada bulan berjalan
+const incomeRev = FinancialService.calculateMonthlyIncomeStatement(new Date().getMonth() + 1, new Date().getFullYear());
 assert(incomeRev.expenses_breakdown.operational_expenses === 0, "Beban operasional di laporan laba rugi bulanan adalah Rp0");
 assert(incomeRev.revenue_breakdown.total_omzet === 720000, "Omzet dari 2 unit x 360.000 = Rp720.000");
 assert(incomeRev.hpp_breakdown.total_hpp === 420000, "Total HPP = Rp420.000");

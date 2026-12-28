@@ -12,15 +12,22 @@ const PROD_STATE = {
   activeDetailProduct: null,
   searchTimer: null,
   modalImages: [], // array of { data, name, isCover }
-  selectedInitSizes: new Set(['M6', 'M7', 'M8', 'M9', 'M10']),
-  selectedModalSizes: new Set(['M6', 'M7', 'M8', 'M9', 'M10']),
+  selectedInitSizes: new Set(),
+  selectedModalSizes: new Set(),
   varModalMode: 'batch'
 };
 
+// Format ukuran mengikuti sheet perusahaan: "M9/W11 (42-43)". Anak: C (child), J (junior).
 const CROCS_STANDARD_SIZES = [
-  'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11', 'M12',
-  'W5', 'W6', 'W7', 'W8', 'W9'
+  'C10 (27-28)', 'C11 (28-29)', 'C12 (29-30)', 'C13 (30-31)', 'J1 (32-33)', 'J2 (33-34)', 'J3 (34-35)',
+  'M4/W6 (36-37)', 'M5/W7 (37-38)', 'M6/W8 (38-39)', 'M7/W9 (39-40)', 'M8/W10 (41-42)', 'M9/W11 (42-43)',
+  'M10/W12 (43-44)', 'M11/W13 (45-46)', 'M12 (46-47)', 'ALL SIZE'
 ];
+const SIZE_PRESETS = {
+  POPULAR: ['M4/W6 (36-37)', 'M5/W7 (37-38)', 'M6/W8 (38-39)', 'M7/W9 (39-40)', 'M8/W10 (41-42)', 'M9/W11 (42-43)'],
+  ALL_M: ['M4/W6 (36-37)', 'M5/W7 (37-38)', 'M6/W8 (38-39)', 'M7/W9 (39-40)', 'M8/W10 (41-42)', 'M9/W11 (42-43)', 'M10/W12 (43-44)', 'M11/W13 (45-46)'],
+  KIDS: ['C10 (27-28)', 'C11 (28-29)', 'C12 (29-30)', 'C13 (30-31)', 'J1 (32-33)', 'J2 (33-34)', 'J3 (34-35)']
+};
 
 // Helper: Image Proxy & Parsers
 window.formatProxyImageUrl = function(url) {
@@ -183,12 +190,13 @@ async function loadMetadata() {
       const vendorSelect = document.getElementById("stockInVendorSelect");
       if (vendorSelect) {
         vendorSelect.innerHTML = PROD_STATE.vendors.map(v => {
-          let termDesc = "Bagi Hasil Standar";
+          const feeSet = v.default_consignment_fee !== undefined && v.default_consignment_fee !== null && String(v.default_consignment_fee) !== "";
+          let termDesc = "Syarat belum diatur — isi per batch";
           if (v.fixed_vendor_share && Number(v.fixed_vendor_share) > 0) {
             termDesc = `Hak Bersih ${formatRupiah(v.fixed_vendor_share)} / psg`;
-          } else if (v.consignment_fee_type === 'PERCENTAGE') {
-            termDesc = `Komisi Toko ${v.default_consignment_fee || 10}%`;
-          } else if (v.default_consignment_fee) {
+          } else if (feeSet && v.consignment_fee_type === 'PERCENTAGE') {
+            termDesc = `Komisi Toko ${v.default_consignment_fee}%`;
+          } else if (feeSet) {
             termDesc = `Komisi Toko ${formatRupiah(v.default_consignment_fee)}`;
           }
           return `<option value="${v.vendor_id}">${v.vendor_name} — [${termDesc}]</option>`;
@@ -665,11 +673,7 @@ window.selectBatchSizes = function(mode, targetPrefix) {
   const setRef = targetPrefix === 'init' ? PROD_STATE.selectedInitSizes : PROD_STATE.selectedModalSizes;
   setRef.clear();
 
-  if (mode === 'POPULAR') {
-    ['M6', 'M7', 'M8', 'M9', 'M10'].forEach(s => setRef.add(s));
-  } else if (mode === 'ALL_M') {
-    ['M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11', 'M12'].forEach(s => setRef.add(s));
-  } // 'CLEAR' leaves it empty
+  (SIZE_PRESETS[mode] || []).forEach(s => setRef.add(s)); // 'CLEAR' = kosong
 
   if (targetPrefix === 'init') {
     renderInitSizeChips();
@@ -711,7 +715,7 @@ window.updateInitialVariantPreview = function() {
 
   const count = PROD_STATE.selectedInitSizes.size;
   const color = (document.getElementById("initVarColor")?.value || "Black").trim();
-  const price = Number(document.getElementById("initVarPrice")?.value) || 0;
+  const price = Number(document.getElementById("initVarPrice")?.value) || Number(document.getElementById("modalProductPrice")?.value) || 0;
 
   if (count === 0) {
     textEl.innerText = "Pilih minimal 1 ukuran di atas. SKU akan di-generate otomatis.";
@@ -720,7 +724,10 @@ window.updateInitialVariantPreview = function() {
   }
 
   const sizesArr = Array.from(PROD_STATE.selectedInitSizes);
-  textEl.innerText = `⚡ ${count} Varian ukuran (${sizesArr.join(', ')}) warna ${color} akan langsung dibuat otomatis dengan harga ${formatRupiah(price)}.`;
+  textEl.innerText = price > 0
+    ? `⚡ ${count} ukuran (${sizesArr.join(', ')}) warna ${color} akan dibuat dengan harga ${formatRupiah(price)}. Stok tetap 0 sampai barang diterima lewat Pembelian Stok / Titip Jual.`
+    : `Isi harga jual dulu. ${count} ukuran dipilih.`;
+  if (price <= 0) { textEl.style.color = "#B45309"; return; }
   textEl.style.color = "#065F46";
 };
 
@@ -910,7 +917,7 @@ window.handleProductFormSubmit = async function(event) {
 
       const variantsPayload = [];
       PROD_STATE.selectedInitSizes.forEach(size => {
-        const sku = `CRC-${modelCode || 'GEN'}-${colorCode || 'CLR'}-${size}`;
+        const sku = `CRC-${modelCode || 'GEN'}-${colorCode || 'CLR'}-${String(size).split(" ")[0].replace(/[^A-Z0-9]/gi, "")}`;
         variantsPayload.push({
           product_id: savedProductId,
           sku: sku,
@@ -1193,7 +1200,7 @@ window.handleVariantFormSubmit = async function(event) {
 
       const variantsPayload = [];
       PROD_STATE.selectedModalSizes.forEach(size => {
-        const sku = `CRC-${modelCode || 'GEN'}-${colorCode || 'CLR'}-${size}`;
+        const sku = `CRC-${modelCode || 'GEN'}-${colorCode || 'CLR'}-${String(size).split(" ")[0].replace(/[^A-Z0-9]/gi, "")}`;
         variantsPayload.push({
           product_id: productId,
           sku: sku,
@@ -1327,11 +1334,12 @@ window.loadInventory = async function() {
           <td>
             <div>${item.product_name}</div>
             <span style="font-size: 0.74rem; color: var(--text-muted);">${item.color} | ${item.category_name}</span>
+            ${renderStockSources(item)}
           </td>
           <td style="text-align: center; font-weight: 700;">${item.size}</td>
           <td style="text-align: right; font-weight: 700;">${formatRupiah(item.catalog_price)}</td>
           <td style="text-align: right;" class="owner-cost-col">
-            ${isOwner ? (item.reference_hpp ? formatRupiah(item.reference_hpp) : '-') : '<span style="color:#94A3B8;">[Restricted]</span>'}
+            ${isOwner ? renderNextFifoCost(item) : '<span style="color:#94A3B8;">[Restricted]</span>'}
           </td>
           <td style="text-align: center; background: rgba(23, 59, 53, 0.03);">
             <span style="font-weight: 700; color: var(--primary);">${item.stock.owned_physical}</span> |
@@ -1351,6 +1359,7 @@ window.loadInventory = async function() {
             <button onclick="viewBatchDetailByIndex(${idx})" class="btn btn-outline" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;" title="Lihat Antrean Batch FIFO & Lot Konsinyasi">
               <i class="fa-solid fa-layer-group"></i> ${item.fifo_batches ? item.fifo_batches.length : 0} Batch | ${item.consignment_lots ? item.consignment_lots.length : 0} Lot
             </button>
+            ${isOwner ? `<button onclick="openAdjustStockModal(${idx})" class="btn btn-outline" style="padding: 0.25rem 0.6rem; font-size: 0.75rem; margin-top:4px;" title="Koreksi stok: hilang, rusak, atau selisih hitung"><i class="fa-solid fa-clipboard-check"></i> Koreksi</button>` : ''}
           </td>
         </tr>
       `;
@@ -1368,6 +1377,27 @@ window.loadInventory = async function() {
   }
 };
 
+function escHtml(t) {
+  return String(t === undefined || t === null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Asal stok per vendor (stok sendiri per vendor + titipan), mis. "IDN Crocs (Shopee) 1 · Dzaki / Jaki 2"
+function renderStockSources(item) {
+  const src = item.stock_sources || [];
+  if (src.length === 0) return '';
+  return `<div style="font-size: 0.72rem; color: #475569; margin-top: 2px;"><i class="fa-solid fa-truck-field" style="opacity: 0.6;"></i> ${src.map(s => `${escHtml(s.vendor_name)} <strong>${s.qty}</strong>`).join(' · ')}</div>`;
+}
+
+// Modal yang akan dipakai penjualan berikutnya = batch FIFO paling atas; tampilkan rentang bila modal antar batch/vendor berbeda
+function renderNextFifoCost(item) {
+  const b = item.fifo_batches || [];
+  if (b.length === 0) return item.reference_hpp ? `<span style="color: var(--text-muted);" title="Belum ada batch stok sendiri: modal referensi">${formatRupiah(item.reference_hpp)}</span>` : '-';
+  const costs = b.map(x => Number(x.unit_cost) || 0);
+  const min = Math.min(...costs), max = Math.max(...costs);
+  const next = `<div style="font-weight: 700;">${formatRupiah(costs[0])}</div><div style="font-size: 0.7rem; color: var(--text-muted);">berikutnya: ${escHtml(b[0].vendor_name || '-')}</div>`;
+  return min === max ? next : next + `<div style="font-size: 0.7rem; color: #B45309;">rentang ${formatRupiah(min)}–${formatRupiah(max)}</div>`;
+}
+
 // Helper Batch FIFO by Index
 window.viewBatchDetailByIndex = function(idx) {
   if (!PROD_STATE.inventoryList || !PROD_STATE.inventoryList[idx]) return;
@@ -1383,29 +1413,48 @@ window.viewBatchDetail = function(sku, batches, consignmentLots) {
   const tbodyConsignment = document.getElementById("consignmentLotModalTableBody");
 
   if (!batches || batches.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Tidak ada batch persediaan aktif untuk varian ini.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Tidak ada batch persediaan aktif untuk varian ini.</td></tr>`;
   } else {
-    tbody.innerHTML = batches.map(b => `
-      <tr>
-        <td><code>${b.batch_id}</code></td>
-        <td>${b.purchase_id || '-'}</td>
-        <td style="text-align: right; font-weight: 700; color: var(--primary);">${b.remaining_qty} pcs</td>
+    tbody.innerHTML = batches.map((b, i) => {
+      const costParts = [];
+      if (isOwner) {
+        costParts.push('modal ' + formatRupiah(b.base_unit_cost));
+        const extras = [];
+        if (b.vendor_incentive) extras.push('insentif ' + formatRupiah(b.vendor_incentive) + '/unit');
+        if (b.shipping_cost_allocation) extras.push('ongkir ' + formatRupiah(b.shipping_cost_allocation) + ' (seluruh batch)');
+        if (extras.length) {
+          // Dasar HPP (Pengaturan) menentukan apakah insentif/ongkir ikut ke HPP batch ini
+          costParts.push(Number(b.unit_cost) > Number(b.base_unit_cost) ? 'termasuk ' + extras.join(', ') : extras.join(', ') + ' di luar HPP');
+        }
+      }
+      return `
+      <tr${i === 0 ? ' style="background: rgba(22, 163, 74, 0.06);"' : ''}>
+        <td style="text-align: center; font-weight: 700;">${b.fifo_order || (i + 1)}${i === 0 ? '<div style="font-size: 0.65rem; color: var(--success); font-weight: 600;">dipakai berikutnya</div>' : ''}</td>
+        <td><strong>${escHtml(b.vendor_name || '-')}</strong><div style="font-size: 0.7rem; color: var(--text-muted);"><code>${b.batch_id}</code></div></td>
+        <td>${b.purchase_date || '-'}<div style="font-size: 0.7rem; color: var(--text-muted);">${b.purchase_id || '-'}</div></td>
+        <td style="text-align: right; font-weight: 700; color: var(--primary);">${b.remaining_qty} / ${b.original_qty} pcs</td>
         <td style="text-align: right;" class="owner-cost-col">
-          ${isOwner ? formatRupiah(b.unit_cost) : '<span style="color:#94A3B8;">[Restricted]</span>'}
+          ${isOwner ? `<strong>${formatRupiah(b.unit_cost)}</strong><div style="font-size: 0.68rem; color: var(--text-muted);">${costParts.join(' · ')}</div>` : '<span style="color:#94A3B8;">[Restricted]</span>'}
         </td>
-      </tr>
-    `).join('');
+        <td style="text-align: right;" class="owner-cost-col">${isOwner ? formatRupiah(b.remaining_value) : ''}</td>
+      </tr>`;
+    }).join('');
   }
 
   if (tbodyConsignment) {
+    PROD_STATE.currentLots = consignmentLots || [];
     if (!consignmentLots || consignmentLots.length === 0) {
-      tbodyConsignment.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Tidak ada lot konsinyasi vendor aktif untuk varian ini.</td></tr>`;
+      tbodyConsignment.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Tidak ada lot konsinyasi vendor aktif untuk varian ini.</td></tr>`;
     } else {
-      tbodyConsignment.innerHTML = consignmentLots.map(l => `
+      tbodyConsignment.innerHTML = consignmentLots.map((l, i) => `
         <tr>
           <td><code>${l.consignment_lot_id}</code></td>
-          <td><span style="font-weight: 600; color: #7C3AED;">${l.vendor_id}</span></td>
+          <td><span style="font-weight: 600; color: #7C3AED;">${escHtml(l.vendor_name || l.vendor_id)}</span></td>
           <td style="text-align: right; font-weight: 700; color: #7C3AED;">${l.remaining_qty} pcs</td>
+          <td style="font-size: 0.78rem;">
+            ${isOwner ? describeLotTerms(l) : '<span style="color:#94A3B8;">[Restricted]</span>'}
+            ${isOwner ? `<button type="button" class="btn btn-outline" style="font-size: 0.7rem; padding: 1px 6px; margin-left: 4px;" onclick="editLotTerms(${i})"><i class="fa-solid fa-pen"></i> Ubah</button>` : ''}
+          </td>
           <td style="text-align: center;">
             <span class="badge ${l.remaining_qty > 0 ? 'badge-success' : 'badge-danger'}">${l.status || 'ACTIVE'}</span>
           </td>
@@ -1421,6 +1470,66 @@ window.viewBatchDetail = function(sku, batches, consignmentLots) {
   }
 
   document.getElementById("batchModal").style.display = "flex";
+};
+
+function describeLotTerms(l) {
+  const eff = l.effective_terms || {};
+  if (eff.missing) return '<span style="color:#DC2626; font-weight:600;">Belum diatur</span>';
+  const src = eff.source === 'LOT' ? 'khusus lot' : 'ikut vendor';
+  let txt;
+  if (Number(eff.share) > 0) txt = `Hak vendor ${formatRupiah(eff.share)}/psg, toko dapat sisa`;
+  else if (eff.feeType === 'PERCENTAGE') txt = `Komisi toko ${eff.fee}% dari harga jual`;
+  else txt = `Komisi toko ${formatRupiah(eff.fee || 0)}/psg, vendor dapat sisa`;
+  if (Number(eff.minPrice) > 0) txt += ` · min. ${formatRupiah(eff.minPrice)}`;
+  return `${txt} <span style="color:#64748B;">(${src})</span>`;
+}
+
+// Ubah syarat kesepakatan satu lot titipan (berlaku untuk penjualan berikutnya)
+window.editLotTerms = async function(idx) {
+  const l = (PROD_STATE.currentLots || [])[idx];
+  if (!l) return;
+  const eff = l.effective_terms || {};
+  const mode = prompt(
+    "Model kesepakatan lot " + l.consignment_lot_id + ":\n" +
+    "1 = Hak vendor tetap per pasang (toko dapat sisa harga jual)\n" +
+    "2 = Komisi toko Rp per pasang (vendor dapat sisa)\n" +
+    "3 = Komisi toko % dari harga jual\n" +
+    "0 = Ikut syarat master vendor (hapus syarat khusus lot)",
+    Number(eff.share) > 0 ? "1" : (eff.feeType === "PERCENTAGE" ? "3" : "2"));
+  if (mode === null) return;
+  const payload = { lot_id: l.consignment_lot_id, vendor_share_unit: "", incentive_unit: "", fee_type: "", min_selling_price: "" };
+  if (mode === "1") {
+    const v = prompt("Hak vendor per pasang (Rp, bulat):", eff.share || "");
+    if (v === null) return;
+    payload.vendor_share_unit = v.trim();
+  } else if (mode === "2" || mode === "3") {
+    const v = prompt(mode === "2" ? "Komisi toko per pasang (Rp, bulat, boleh 0):" : "Komisi toko (%) 0-100:", eff.fee !== undefined ? eff.fee : "");
+    if (v === null) return;
+    payload.incentive_unit = v.trim();
+    payload.fee_type = mode === "3" ? "PERCENTAGE" : "FIXED_PER_UNIT";
+  } else if (mode !== "0") {
+    alert("Pilihan tidak dikenal."); return;
+  }
+  if (mode !== "0") {
+    const m = prompt("Harga jual minimum tanpa izin Owner (Rp, kosongkan bila tidak ada):", eff.minPrice || "");
+    if (m === null) return;
+    payload.min_selling_price = m.trim();
+  }
+  payload.reason = prompt("Alasan / catatan kesepakatan (opsional):", "") || "";
+  try {
+    const res = await fetch('/api/consignment/lot-terms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${PROD_STATE.token}` },
+      body: JSON.stringify(payload)
+    });
+    const result = await res.json();
+    if (!result.success) throw new Error(result.error);
+    alert("Syarat lot diperbarui. Berlaku untuk penjualan berikutnya dari sisa lot ini.");
+    closeBatchModal();
+    if (typeof loadInventory === 'function') loadInventory();
+  } catch (err) {
+    alert("Gagal mengubah syarat lot: " + err.message);
+  }
 };
 
 window.closeBatchModal = function() {
@@ -1499,16 +1608,31 @@ window.calculateTitipJualPreview = function(preserveCustom = false) {
   let crocsIncentive = 0;
   let shareNote = "Disetor setelah barang laku";
 
-  if (preserveCustom && customShareInput && customShareInput.value !== "") {
+  const termsMode = (document.getElementById("stockInTermsMode") || {}).value || "VENDOR";
+  if (preserveCustom && termsMode === "FEE_PERCENT" && customIncentiveInput && customIncentiveInput.value !== "") {
+    const pct = Math.min(100, Math.max(0, Number(customIncentiveInput.value) || 0));
+    crocsIncentive = Math.round(catalogPrice * pct / 100);
+    vendorShare = Math.max(0, catalogPrice - crocsIncentive);
+    shareNote = `Komisi toko ${pct}% (khusus batch ini)`;
+  } else if (preserveCustom && termsMode === "FEE_FIXED" && customIncentiveInput && customIncentiveInput.value !== "") {
+    crocsIncentive = Number(customIncentiveInput.value) || 0;
+    vendorShare = Math.max(0, catalogPrice - crocsIncentive);
+    shareNote = "Vendor dapat sisa harga jual (khusus batch ini)";
+  } else if (preserveCustom && customShareInput && customShareInput.value !== "") {
     vendorShare = Number(customShareInput.value) || 0;
     crocsIncentive = Math.max(0, catalogPrice - vendorShare);
     shareNote = "Disesuaikan khusus untuk penerimaan ini";
   } else if (vendor) {
     const fixedShare = vendor.fixed_vendor_share ? Number(vendor.fixed_vendor_share) : 0;
     const feeType = vendor.consignment_fee_type || "FIXED_PER_UNIT";
-    const feeValue = vendor.default_consignment_fee ? Number(vendor.default_consignment_fee) : 10000;
+    const feeSet = vendor.default_consignment_fee !== undefined && vendor.default_consignment_fee !== null && String(vendor.default_consignment_fee) !== "";
+    const feeValue = feeSet ? Number(vendor.default_consignment_fee) : 0;
 
-    if (fixedShare > 0) {
+    if (fixedShare <= 0 && !feeSet) {
+      vendorShare = 0;
+      crocsIncentive = 0;
+      shareNote = "Syarat vendor belum diatur — isi kesepakatan batch ini";
+    } else if (fixedShare > 0) {
       vendorShare = fixedShare;
       crocsIncentive = Math.max(0, catalogPrice - fixedShare);
       shareNote = `Hak pasti partner ${formatRupiah(fixedShare)} / unit`;
@@ -1525,8 +1649,9 @@ window.calculateTitipJualPreview = function(preserveCustom = false) {
     if (customShareInput) customShareInput.value = vendorShare;
     if (customIncentiveInput) customIncentiveInput.value = crocsIncentive;
   } else {
-    crocsIncentive = 10000;
-    vendorShare = Math.max(0, catalogPrice - 10000);
+    crocsIncentive = 0;
+    vendorShare = 0;
+    shareNote = "Pilih partner & isi kesepakatan";
     if (customShareInput) customShareInput.value = vendorShare;
     if (customIncentiveInput) customIncentiveInput.value = crocsIncentive;
   }
@@ -1552,6 +1677,8 @@ window.onCustomVendorShareChange = function() {
   const variant = (PROD_STATE.inventoryList || []).find(v => v.variant_id === variantId);
   const catalogPrice = variant ? Number(variant.catalog_price || 0) : 0;
 
+  const modeSel = document.getElementById("stockInTermsMode");
+  if (modeSel) modeSel.value = "SHARE";
   const newShare = Number(customShareInput.value) || 0;
   const newIncentive = Math.max(0, catalogPrice - newShare);
   if (customIncentiveInput) customIncentiveInput.value = newIncentive;
@@ -1569,7 +1696,10 @@ window.onCustomCrocsIncentiveChange = function() {
   const variant = (PROD_STATE.inventoryList || []).find(v => v.variant_id === variantId);
   const catalogPrice = variant ? Number(variant.catalog_price || 0) : 0;
 
-  const newIncentive = Number(customIncentiveInput.value) || 0;
+  const modeSel = document.getElementById("stockInTermsMode");
+  if (modeSel && modeSel.value !== "FEE_PERCENT") modeSel.value = "FEE_FIXED";
+  const raw = Number(customIncentiveInput.value) || 0;
+  const newIncentive = modeSel && modeSel.value === "FEE_PERCENT" ? Math.round(catalogPrice * Math.min(100, raw) / 100) : raw;
   const newShare = Math.max(0, catalogPrice - newIncentive);
   if (customShareInput) customShareInput.value = newShare;
 
@@ -1577,6 +1707,10 @@ window.onCustomCrocsIncentiveChange = function() {
 };
 
 window.resetToVendorDefaultTerms = function() {
+  const modeSel = document.getElementById("stockInTermsMode");
+  if (modeSel) modeSel.value = "VENDOR";
+  const minEl = document.getElementById("stockInMinPrice");
+  if (minEl) minEl.value = "";
   calculateTitipJualPreview(false);
 };
 
@@ -1606,18 +1740,33 @@ window.handleStockInSubmit = async function(event) {
   const customShare = Number(document.getElementById("customVendorShareInput")?.value);
   const customFee = Number(document.getElementById("customCrocsIncentiveInput")?.value);
 
-  let finalNotes = notes;
-  if (!isNaN(customShare) && customShare > 0) {
-    finalNotes = (notes ? (notes + " ") : "") + `[HAK_VENDOR:${customShare};INSENTIF:${customFee || 0}]`;
-  }
-
   const stockData = {
     ownership_type: "VENDOR_CONSIGNMENT",
     variant_id: variantId,
     vendor_id: vendorId,
     quantity: quantity,
-    notes: finalNotes
+    notes: notes
   };
+  // Syarat kesepakatan khusus batch disimpan di kolom terstruktur (bukan teks catatan)
+  const termsMode = (document.getElementById("stockInTermsMode") || {}).value || "VENDOR";
+  const minPriceRaw = (document.getElementById("stockInMinPrice") || {}).value || "";
+  if (termsMode === "SHARE") {
+    if (isNaN(customShare) || customShare <= 0 || !Number.isInteger(customShare)) { alert("Hak vendor per pasang harus rupiah bulat > 0."); return; }
+    stockData.vendor_share_unit = customShare;
+  } else if (termsMode === "FEE_FIXED") {
+    if (isNaN(customFee) || customFee < 0 || !Number.isInteger(customFee)) { alert("Komisi toko harus rupiah bulat (boleh 0)."); return; }
+    stockData.incentive_unit = customFee;
+    stockData.fee_type = "FIXED_PER_UNIT";
+  } else if (termsMode === "FEE_PERCENT") {
+    if (isNaN(customFee) || customFee < 0 || customFee > 100) { alert("Komisi toko (%) harus 0 - 100."); return; }
+    stockData.incentive_unit = customFee;
+    stockData.fee_type = "PERCENTAGE";
+  }
+  if (termsMode !== "VENDOR" && minPriceRaw !== "") {
+    const mp = Number(minPriceRaw);
+    if (!Number.isInteger(mp) || mp < 0) { alert("Harga jual minimum harus rupiah bulat."); return; }
+    stockData.min_selling_price = mp;
+  }
 
   const btn = document.getElementById("stockInSubmitBtn");
   btn.disabled = true;
@@ -1770,4 +1919,64 @@ window.handleLogout = async function() {
     sessionStorage.removeItem("crocscircle_admin_user");
     window.location.href = "login.html";
   }
+};
+
+// ===== Koreksi Stok / Stock Opname (Owner) =====
+window.openAdjustStockModal = function(idx) {
+  const item = PROD_STATE.inventoryList && PROD_STATE.inventoryList[idx];
+  if (!item) return;
+  PROD_STATE.adjustItem = item;
+  document.getElementById("adjItemInfo").innerHTML = '<b>' + escHtml(item.product_name) + '</b> — ' + escHtml(item.color) + ' · ' + escHtml(item.size) + ' <code>' + escHtml(item.sku) + '</code>';
+  const opts = ['<option value="OWNED|">Stok milik toko — di sistem ' + item.stock.owned_physical + ' (booking PO ' + item.stock.owned_reserved + ')</option>'];
+  const byVendor = {};
+  (item.consignment_lots || []).forEach(l => { byVendor[l.vendor_id] = byVendor[l.vendor_id] || { name: l.vendor_name, qty: 0 }; byVendor[l.vendor_id].qty += l.remaining_qty; });
+  Object.keys(byVendor).forEach(vid => opts.push('<option value="CONSIGNMENT|' + escHtml(vid) + '">Titipan ' + escHtml(byVendor[vid].name) + ' — di sistem ' + byVendor[vid].qty + '</option>'));
+  PROD_STATE.adjustVendorQty = byVendor;
+  document.getElementById("adjCategory").innerHTML = opts.join("");
+  ["adjCounted","adjUnitCost","adjNote"].forEach(id => document.getElementById(id).value = "");
+  document.getElementById("adjReason").value = "Selisih stock opname";
+  document.getElementById("adjAlert").style.display = "none";
+  refreshAdjustPreview();
+  document.getElementById("adjustStockModal").style.display = "flex";
+};
+window.closeAdjustStockModal = function() { document.getElementById("adjustStockModal").style.display = "none"; };
+function adjustState() {
+  const item = PROD_STATE.adjustItem;
+  const [cat, vendorId] = document.getElementById("adjCategory").value.split("|");
+  const system = cat === "OWNED" ? item.stock.owned_physical : ((PROD_STATE.adjustVendorQty[vendorId] || {}).qty || 0);
+  const raw = document.getElementById("adjCounted").value;
+  const counted = raw === "" ? null : parseInt(raw, 10);
+  return { item, cat, vendorId, system, counted, diff: counted === null ? 0 : counted - system };
+}
+window.refreshAdjustPreview = function() {
+  const st = adjustState();
+  const el = document.getElementById("adjPreview");
+  document.getElementById("adjCostWrap").style.display = (st.cat === "OWNED" && st.diff > 0) ? "block" : "none";
+  if (st.counted === null || isNaN(st.counted)) { el.innerHTML = 'Di sistem: <b>' + st.system + '</b>. Isi jumlah fisik hasil hitung.'; return; }
+  if (st.diff === 0) { el.innerHTML = '✅ Sama dengan sistem (' + st.system + '). Tidak perlu koreksi.'; return; }
+  const effect = st.cat === "OWNED"
+    ? (st.diff < 0 ? 'Modal barang yang hilang/rusak dicatat sebagai <b>penyesuaian HPP</b> (mengurangi laba bulan ini).' : 'Barang ditambahkan ke stok dengan modal per pasang (tanpa uang keluar).')
+    : (st.diff < 0 ? 'Stok titipan vendor berkurang. Bicarakan dengan vendor: barang titipan yang hilang biasanya tetap harus dibayar.' : 'Stok titipan vendor bertambah.');
+  el.innerHTML = 'Di sistem <b>' + st.system + '</b> → hasil hitung <b>' + st.counted + '</b> = <b style="color:' + (st.diff < 0 ? '#B91C1C' : '#15803D') + ';">' + (st.diff > 0 ? '+' : '') + st.diff + ' pasang</b>.<br>' + effect;
+};
+window.submitAdjustStock = async function() {
+  const st = adjustState();
+  const alertEl = document.getElementById("adjAlert");
+  const fail = m => { alertEl.textContent = m; alertEl.style.display = "block"; };
+  if (st.counted === null || isNaN(st.counted) || st.counted < 0) return fail("Isi jumlah fisik hasil hitung (angka 0 atau lebih).");
+  if (st.diff === 0) return fail("Jumlah sama dengan sistem — tidak ada yang dikoreksi.");
+  const note = document.getElementById("adjNote").value.trim();
+  const reason = document.getElementById("adjReason").value + (note ? " — " + note : "") + " (sistem " + st.system + " → hitung " + st.counted + ")";
+  const btn = document.getElementById("adjSaveBtn"); btn.disabled = true;
+  try {
+    const res = await fetch("/api/stock/adjust", { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + PROD_STATE.token },
+      body: JSON.stringify({ variant_id: st.item.variant_id, stock_category: st.cat, quantity: st.diff, reason: reason, vendor_id: st.vendorId || "",
+        unit_cost: document.getElementById("adjUnitCost").value }) });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.error || "Gagal menyimpan koreksi");
+    closeAdjustStockModal();
+    alert("Koreksi stok tersimpan (" + (st.diff > 0 ? "+" : "") + st.diff + "). Tercatat di tab Riwayat Mutasi.");
+    if (typeof loadInventory === "function") loadInventory();
+  } catch (e) { fail(e.message); }
+  finally { btn.disabled = false; }
 };

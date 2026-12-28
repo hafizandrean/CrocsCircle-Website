@@ -58,67 +58,90 @@ const SalesService = (function() {
             success: true,
             idempotentReplay: true,
             message: "Transaksi telah tercatat sebelumnya (Idempotency matched).",
+            salesId: existing.sales_id,
+            sales_id: existing.sales_id,
             sale: existing,
+            header: existing,
             details: details
           };
         }
       }
 
-      const salesId = "SLS-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const salesId = DatabaseHelper.newId("SLS", now);
       const txDate = saleData.transaction_date ? new Date(saleData.transaction_date) : now;
+      if (isNaN(txDate.getTime())) throw new Error("Tanggal transaksi tidak valid.");
       const createdBy = saleData.created_by || "SYSTEM";
 
-      // Validasi Periode Buku: Mencegah transaksi baru pada periode yang sudah CLOSED
       if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
         ClosingService.assertPeriodOpenForTransaction(txDate);
       }
 
-      let grossCustomerPayment = 0;
+      // Otorisasi harga di bawah batas minimum titip jual: WAJIB token Owner yang sah.
+      const wantsOverride = saleData.owner_override_approval === true || saleData.allow_below_min_price === true ||
+        saleData.items.some(it => it && it.owner_override_approval === true);
+      let allowBelowMinPrice = false;
+      if (wantsOverride) {
+        if (!saleData.caller_token || typeof AuthService === "undefined" || !AuthService.requireOwner) {
+          throw new Error("Otorisasi harga di bawah batas minimum ditolak: Fitur ini hanya dapat disetujui oleh Owner.");
+        }
+        AuthService.requireOwner(saleData.caller_token);
+        allowBelowMinPrice = true;
+      }
+
+      // Penjualan titipan yang UANGNYA DITERIMA LANGSUNG OLEH VENDOR (mis. vendor menjual sendiri di lapak toko):
+      // tidak ada kas masuk ke toko, hak vendor langsung lunas, bagian toko menjadi piutang (KLAIM_VENDOR).
+      const collectedByVendor = saleData.collected_by_vendor === true || String(saleData.collected_by_vendor).toUpperCase() === "TRUE" ||
+        String(saleData.payment_method || "").toUpperCase() === "DITERIMA_VENDOR";
+      if (collectedByVendor) {
+        const vendorsInSale = {};
+        saleData.items.forEach((it, idx) => {
+          if (String(it.item_ownership || "").toUpperCase() !== "CONSIGNMENT") {
+            throw new Error("Penjualan dengan uang diterima vendor hanya untuk barang titipan (item ke-" + (idx + 1) + " bukan titipan).");
+          }
+          vendorsInSale[it.vendor_id] = true;
+        });
+        if (Object.keys(vendorsInSale).length !== 1) throw new Error("Penjualan dengan uang diterima vendor harus untuk satu vendor saja.");
+        if (DatabaseHelper.num(saleData.discount || saleData.cashier_discount) > 0 || DatabaseHelper.num(saleData.shipping_charge) > 0) {
+          throw new Error("Penjualan dengan uang diterima vendor tidak boleh memakai diskon kasir atau titipan ongkir.");
+        }
+      }
+
+      let productSubtotal = 0;
       let ownedSalesAmount = 0;
       let vendorIncentiveAmount = 0;
+      let totalVendorPayable = 0;
       let totalHpp = 0;
 
       const detailRecordsToInsert = [];
-      const executedDepletions = []; // Pelacak untuk Atomic Rollback jika terjadi kegagalan di tengah jalan
+      const executedDepletions = [];
       let headerInserted = false;
+      let claimId = null;
       const insertedDetailIds = [];
 
       try {
-        // 2. Proses Setiap Item Transaksi
         for (let i = 0; i < saleData.items.length; i++) {
           const item = saleData.items[i];
           const variantId = item.variant_id;
-          const qty = parseInt(item.quantity, 10);
+          const qty = Number(item.quantity);
           const ownership = (item.item_ownership || "OWNED").toUpperCase();
-          const actualPrice = parseFloat(item.actual_price);
+          const actualPrice = Number(item.actual_price);
 
           if (!variantId) throw new Error("Item ke-" + (i + 1) + " tidak memiliki variant_id.");
-          if (isNaN(qty) || qty <= 0) throw new Error("Kuantitas item ke-" + (i + 1) + " harus lebih dari 0.");
-          if (isNaN(actualPrice) || actualPrice < 0) throw new Error("Harga aktual item ke-" + (i + 1) + " tidak valid.");
+          if (!Number.isInteger(qty) || qty <= 0) throw new Error("Kuantitas item ke-" + (i + 1) + " harus bilangan bulat lebih dari 0.");
+          if (!isFinite(actualPrice) || actualPrice < 0) throw new Error("Harga aktual item ke-" + (i + 1) + " tidak valid.");
+          if (Math.round(actualPrice) !== actualPrice) throw new Error("Harga aktual item ke-" + (i + 1) + " harus dalam rupiah bulat.");
 
           if (ownership === "OWNED") {
-            // A. Pemotongan Stok Milik Sendiri (FIFO)
-            const fifoRes = InventoryService.depleteOwnedStockFIFO(
-              salesId,
-              variantId,
-              qty,
-              actualPrice,
-              createdBy,
-              idempotencyKey ? (idempotencyKey + "_item_" + i) : ""
-            );
+            const fifoRes = InventoryService.depleteOwnedStockFIFO(salesId, variantId, qty, actualPrice, createdBy,
+              idempotencyKey ? (idempotencyKey + "_item_" + i) : "", item.batch_id || item.source_batch_id || "");
+            if (fifoRes.idempotentReplay) {
+              throw new Error("Kunci transaksi " + idempotencyKey + " sudah dipakai oleh pemotongan stok sebelumnya. Muat ulang halaman kasir lalu coba lagi.");
+            }
+            executedDepletions.push({ ownership: "OWNED", variant_id: variantId, allocations: fifoRes.allocations });
 
-            executedDepletions.push({
-              ownership: "OWNED",
-              variant_id: variantId,
-              allocations: fifoRes.allocations
-            });
-
-            // FIFO mungkin memecah 1 item pesanan menjadi beberapa baris batch (Split-Batch)
             fifoRes.allocations.forEach(alloc => {
-              const detailId = "SLSD-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 10000);
-              
               detailRecordsToInsert.push({
-                sales_detail_id: detailId,
+                sales_detail_id: DatabaseHelper.newId("SLSD", now),
                 sales_id: salesId,
                 variant_id: variantId,
                 item_ownership: "OWNED",
@@ -135,67 +158,25 @@ const SalesService = (function() {
                 total_crocs_incentive: 0,
                 vendor_paid_amount: 0,
                 vendor_remaining_payable: 0,
-                settlement_status: "NOT_APPLICABLE"
+                settlement_status: "NOT_APPLICABLE",
+                line_discount: 0
               });
-
-              grossCustomerPayment += alloc.subtotal;
+              productSubtotal += alloc.subtotal;
               ownedSalesAmount += alloc.subtotal;
               totalHpp += alloc.total_hpp;
             });
 
           } else if (ownership === "CONSIGNMENT") {
-            // B. Pemotongan Barang Titipan Vendor
             const vendorId = item.vendor_id;
             if (!vendorId) throw new Error("Item titipan vendor ke-" + (i + 1) + " wajib menyertakan vendor_id.");
 
-            // Penentuan izin harga di bawah batas minimum (khusus persetujuan Owner yang sah)
-            let allowBelowMinPrice = false;
-            if (saleData.owner_override_approval === true || saleData.allow_below_min_price === true || item.owner_override_approval === true) {
-              if (saleData.caller_token) {
-                if (typeof AuthService !== "undefined" && AuthService.requireOwner) {
-                  AuthService.requireOwner(saleData.caller_token);
-                }
-                allowBelowMinPrice = true;
-              } else if (saleData.created_by && (String(saleData.created_by).toLowerCase().includes("owner") || String(saleData.created_by).toLowerCase() === "hafiz" || String(saleData.created_by).toLowerCase() === "harits")) {
-                allowBelowMinPrice = true;
-              } else {
-                throw new Error("Otorisasi harga di bawah batas minimum ditolak: Fitur ini hanya dapat disetujui oleh Owner.");
-              }
-            }
-
-            // Proteksi Diskon Konsinyasi: Jika tidak ada otorisasi Owner, harga bersih tidak boleh lebih rendah dari hak pokok vendor
-            const vendorRow = DatabaseHelper.getRowByPk("VENDORS", "vendor_id", vendorId);
-            if (vendorRow && vendorRow.fixed_vendor_share && !allowBelowMinPrice) {
-              const fixedShare = Number(vendorRow.fixed_vendor_share) || 0;
-              if (fixedShare > 0 && actualPrice < fixedShare) {
-                throw new Error("Diskon ditolak: Harga bersih item konsinyasi (Rp" + actualPrice.toLocaleString("id-ID") + ") tidak boleh lebih rendah dari hak pokok vendor " + (vendorRow.vendor_name || vendorId) + " (Rp" + fixedShare.toLocaleString("id-ID") + ").");
-              }
-            }
-
-            const consRes = InventoryService.depleteConsignmentStock(
-              salesId,
-              variantId,
-              vendorId,
-              qty,
-              actualPrice,
-              createdBy,
-              idempotencyKey ? (idempotencyKey + "_item_" + i) : "",
-              allowBelowMinPrice
-            );
-
-            executedDepletions.push({
-              ownership: "CONSIGNMENT",
-              variant_id: variantId,
-              vendor_id: vendorId,
-              quantity: qty,
-              allocations: consRes.allocations
-            });
+            const consRes = InventoryService.depleteConsignmentStock(salesId, variantId, vendorId, qty, actualPrice, createdBy,
+              idempotencyKey ? (idempotencyKey + "_item_" + i) : "", allowBelowMinPrice);
+            executedDepletions.push({ ownership: "CONSIGNMENT", variant_id: variantId, vendor_id: vendorId, quantity: qty, allocations: consRes.allocations });
 
             consRes.allocations.forEach(alloc => {
-              const detailId = "SLSD-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 10000);
-              
               detailRecordsToInsert.push({
-                sales_detail_id: detailId,
+                sales_detail_id: DatabaseHelper.newId("SLSD", now),
                 sales_id: salesId,
                 variant_id: variantId,
                 item_ownership: "CONSIGNMENT",
@@ -203,7 +184,7 @@ const SalesService = (function() {
                 batch_id: alloc.batch_id,
                 quantity: alloc.quantity,
                 selling_price: alloc.selling_price,
-                hpp_unit: 0, // HPP CrocsCircle = 0
+                hpp_unit: 0,
                 vendor_payable_unit: alloc.vendor_payable_unit,
                 crocs_incentive_unit: alloc.crocs_incentive_unit,
                 subtotal: alloc.subtotal,
@@ -212,11 +193,12 @@ const SalesService = (function() {
                 total_crocs_incentive: alloc.total_crocs_incentive,
                 vendor_paid_amount: 0,
                 vendor_remaining_payable: alloc.total_vendor_payable,
-                settlement_status: "UNPAID"
+                settlement_status: "UNPAID",
+                line_discount: 0
               });
-
-              grossCustomerPayment += alloc.subtotal;
+              productSubtotal += alloc.subtotal;
               vendorIncentiveAmount += alloc.total_crocs_incentive;
+              totalVendorPayable += alloc.total_vendor_payable;
             });
 
           } else {
@@ -224,22 +206,40 @@ const SalesService = (function() {
           }
         }
 
-        // 3. Perhitungan Nilai Transaksi & Akuntansi (Opsi A: Titipan Ekspedisi)
-        const discount = Math.max(0, parseFloat(saleData.discount) || parseFloat(saleData.cashier_discount) || 0);
-        const shippingCharge = Math.max(0, parseFloat(saleData.shipping_charge) || 0);
-        const productSubtotal = grossCustomerPayment; // Total kotor produk
+        // 3. DISKON KASIR: Ditanggung PENUH oleh CrocsCircle, tidak pernah mengurangi hak vendor.
+        //    Diskon dialokasikan proporsional terhadap pendapatan toko per baris
+        //    (stok sendiri: subtotal, titip jual: insentif toko) dengan pembulatan rupiah exact.
+        const rawDiscount = saleData.discount !== undefined && saleData.discount !== "" ? saleData.discount : saleData.cashier_discount;
+        const discount = Math.round(DatabaseHelper.num(rawDiscount));
+        const shippingCharge = Math.round(DatabaseHelper.num(saleData.shipping_charge));
+        if (discount < 0) throw new Error("Diskon tidak boleh negatif.");
+        if (shippingCharge < 0) throw new Error("Titipan ongkir tidak boleh negatif.");
 
-        // Diskon mengurangi omzet operasional bersih
-        const netOperationalRevenue = Math.max(0, (ownedSalesAmount + vendorIncentiveAmount) - discount);
+        const storeGrossRevenue = ownedSalesAmount + vendorIncentiveAmount;
+        if (discount > storeGrossRevenue) {
+          throw new Error("Diskon ditolak: Diskon kasir (Rp" + discount.toLocaleString("id-ID") + ") melebihi pendapatan toko dari transaksi ini (Rp" +
+            storeGrossRevenue.toLocaleString("id-ID") + "). Diskon tidak boleh memotong hak vendor titip jual (Rp" + totalVendorPayable.toLocaleString("id-ID") +
+            "). Untuk harga lebih rendah pada barang titipan, gunakan negosiasi harga per item dengan otorisasi Owner.");
+        }
+        if (discount > 0) {
+          const weights = detailRecordsToInsert.map(d => d.item_ownership === "OWNED" ? d.subtotal : d.total_crocs_incentive);
+          const shares = DatabaseHelper.allocateProportional(discount, weights);
+          detailRecordsToInsert.forEach((d, idx) => { d.line_discount = shares[idx]; });
+        }
+
+        const netOperationalRevenue = storeGrossRevenue - discount;
         const grossProfit = netOperationalRevenue - totalHpp;
+        const totalCashCollected = collectedByVendor ? 0 : productSubtotal - discount + shippingCharge;
+        if (collectedByVendor) {
+          detailRecordsToInsert.forEach(d => {
+            d.vendor_paid_amount = d.total_vendor_payable;
+            d.vendor_remaining_payable = 0;
+            d.settlement_status = "COLLECTED_BY_VENDOR";
+          });
+        }
 
-        // Total uang riil yang dibayar pelanggan = (productSubtotal - discount) + shippingCharge
-        const totalCashCollected = Math.max(0, (productSubtotal - discount) + shippingCharge);
-
-        // 4. Simpan Header PENJUALAN
-        headerInserted = false;
-        const notesDetail = (saleData.notes || "") + 
-          (discount > 0 ? " | Diskon: Rp" + discount.toLocaleString("id-ID") : "") + 
+        const notesDetail = (saleData.notes || "") +
+          (discount > 0 ? " | Diskon: Rp" + discount.toLocaleString("id-ID") : "") +
           (shippingCharge > 0 ? " | Titipan Ongkir: Rp" + shippingCharge.toLocaleString("id-ID") : "");
 
         const saleHeader = {
@@ -248,7 +248,7 @@ const SalesService = (function() {
           sales_channel: saleData.sales_channel || "OFFLINE_EVENT",
           sales_type: saleData.sales_type || "READY_STOCK",
           customer_name: saleData.customer_name || "Pelanggan Langsung",
-          payment_method: saleData.payment_method || "CASH",
+          payment_method: collectedByVendor ? "DITERIMA_VENDOR" : (saleData.payment_method || "CASH"),
           payment_status: "LUNAS",
           gross_customer_payment: totalCashCollected,
           owned_sales_amount: ownedSalesAmount,
@@ -259,24 +259,48 @@ const SalesService = (function() {
           idempotency_key: idempotencyKey,
           notes: notesDetail,
           created_by: createdBy,
-          created_at: now
+          created_at: now,
+          product_subtotal: productSubtotal,
+          discount_amount: discount,
+          shipping_charge: shippingCharge,
+          collected_by_vendor: collectedByVendor ? "TRUE" : ""
         };
         DatabaseHelper.insertRow("PENJUALAN", saleHeader);
         headerInserted = true;
 
-        // 5. Simpan Seluruh Baris DETAIL_PENJUALAN
         detailRecordsToInsert.forEach(d => {
           DatabaseHelper.insertRow("DETAIL_PENJUALAN", d);
           insertedDetailIds.push(d.sales_detail_id);
         });
 
-        DatabaseHelper.logActivity(
-          createdBy,
-          "CREATE_SALE",
-          "SALES",
-          salesId,
-          "Penjualan " + salesId + " (" + detailRecordsToInsert.length + " baris). Bruto: " + totalCashCollected + ", Net Rev: " + netOperationalRevenue + ", Laba Kotor: " + grossProfit
-        );
+        // Insentif vendor per pasang terjual (barang beli putus, mis. Dzaki) -> hutang ke vendor, bukan pengurang laba.
+        if (typeof VendorService !== "undefined" && VendorService.recordSaleIncentives) detailRecordsToInsert.forEach(d => {
+          if (d.item_ownership !== "OWNED" || !d.batch_id) return;
+          VendorService.recordSaleIncentives("SALE", salesId, txDate, d.variant_id,
+            [{ batch_id: d.batch_id, quantity: d.quantity, source_detail_id: d.sales_detail_id }], createdBy);
+        });
+
+        if (collectedByVendor && vendorIncentiveAmount > 0) {
+          const vendorId = saleData.items[0].vendor_id;
+          claimId = DatabaseHelper.newId("CLM", now);
+          DatabaseHelper.insertRow("KLAIM_VENDOR", {
+            claim_id: claimId,
+            claim_date: txDate,
+            vendor_id: vendorId,
+            source_sales_detail_id: "",
+            source_sales_id: salesId,
+            claim_amount: vendorIncentiveAmount,
+            compensated_amount: 0,
+            remaining_claim: vendorIncentiveAmount,
+            claim_status: "ACTIVE",
+            notes: "Komisi toko atas penjualan titipan yang uangnya diterima langsung oleh vendor (" + salesId + ")",
+            created_by: createdBy,
+            created_at: now
+          });
+        }
+
+        DatabaseHelper.logActivity(createdBy, "CREATE_SALE", "SALES", salesId,
+          "Penjualan " + salesId + " (" + detailRecordsToInsert.length + " baris). Kas: " + totalCashCollected + ", Net Rev: " + netOperationalRevenue + ", Laba Kotor: " + grossProfit);
 
         return {
           success: true,
@@ -290,6 +314,7 @@ const SalesService = (function() {
             discount: discount,
             shipping_charge: shippingCharge,
             grand_total: totalCashCollected,
+            vendor_payable: totalVendorPayable,
             net_operational_revenue: netOperationalRevenue,
             total_hpp: totalHpp,
             gross_profit: grossProfit
@@ -297,37 +322,48 @@ const SalesService = (function() {
         };
 
       } catch (err) {
-        // ROLLBACK TRANSAKSI: Batalkan seluruh stok yang sudah sempat terpotong sebelum error terjadi
+        // ROLLBACK (lapisan kedua; server Node juga membatalkan seluruh transaksi database)
         executedDepletions.forEach(dep => {
           try {
             if (dep.ownership === "OWNED") {
               dep.allocations.forEach(alloc => {
-                InventoryService.returnOwnedStockToBatch(salesId, dep.variant_id, alloc.batch_id, alloc.quantity, "Rollback error transaksi penjualan", createdBy);
+                InventoryService.returnOwnedStockToBatch(salesId, dep.variant_id, alloc.batch_id, alloc.quantity, "Rollback error transaksi penjualan", createdBy, alloc.total_hpp);
               });
             } else if (dep.ownership === "CONSIGNMENT") {
-              if (dep.allocations && dep.allocations.length > 0) {
-                dep.allocations.forEach(alloc => {
-                  InventoryService.returnConsignmentStock(salesId, dep.variant_id, dep.vendor_id, alloc.quantity, "Rollback error transaksi penjualan", createdBy, alloc.batch_id);
-                });
-              } else {
-                InventoryService.returnConsignmentStock(salesId, dep.variant_id, dep.vendor_id, dep.quantity, "Rollback error transaksi penjualan", createdBy);
-              }
+              dep.allocations.forEach(alloc => {
+                InventoryService.returnConsignmentStock(salesId, dep.variant_id, dep.vendor_id, alloc.quantity, "Rollback error transaksi penjualan", createdBy, alloc.batch_id);
+              });
             }
           } catch (rbErr) {
             Logger.log("Gagal rollback stok penjualan: " + rbErr.message);
           }
         });
-
-        // Bersihkan detail atau header jika sempat tersimpan sebelum error terjadi
-        if (typeof insertedDetailIds !== "undefined") {
-          insertedDetailIds.forEach(id => {
-            try { DatabaseHelper.deleteRowByPk("DETAIL_PENJUALAN", "sales_detail_id", id); } catch (e) {}
-          });
+        // Bebaskan kunci idempotensi pemotongan stok agar transaksi bisa dicoba ulang dengan kunci yang sama
+        if (executedDepletions.length > 0) {
+          try {
+            const keyPrefix = idempotencyKey ? idempotencyKey + "_item_" : null;
+            DatabaseHelper.getAllRows("MUTASI_STOK", m =>
+              (m.movement_type === "SALES_DISPATCH" || m.movement_type === "CONSIGNMENT_SALE") &&
+              (String(m.reference_id) === String(salesId) || (keyPrefix && String(m.reference_id).indexOf(keyPrefix) === 0))
+            ).forEach(m => {
+              DatabaseHelper.updateRowByPk("MUTASI_STOK", "movement_id", m.movement_id, {
+                movement_type: m.movement_type + "_ROLLED_BACK",
+                reference_id: String(m.reference_id) + "#RB-" + salesId
+              });
+            });
+          } catch (e) {
+            Logger.log("Gagal menandai mutasi rollback: " + e.message);
+          }
         }
-        if (typeof headerInserted !== "undefined" && headerInserted) {
+        insertedDetailIds.forEach(id => {
+          try { DatabaseHelper.deleteRowByPk("DETAIL_PENJUALAN", "sales_detail_id", id); } catch (e) {}
+        });
+        if (claimId) {
+          try { DatabaseHelper.deleteRowByPk("KLAIM_VENDOR", "claim_id", claimId); } catch (e) {}
+        }
+        if (headerInserted) {
           try { DatabaseHelper.deleteRowByPk("PENJUALAN", "sales_id", salesId); } catch (e) {}
         }
-
         throw new Error("Transaksi penjualan gagal dan telah dibatalkan secara utuh: " + err.message);
       }
     });
@@ -367,7 +403,6 @@ const SalesService = (function() {
    */
   function returnSaleItem(salesId, salesDetailId, quantityToReturn, reason, createdBy, returnDateInput, idempotencyKey) {
     return DatabaseHelper.withLock(30000, function() {
-      // 0. Cek Idempotency: Jika kunci retur sudah pernah diproses, kembalikan hasil sebelumnya
       if (idempotencyKey) {
         const existingReturn = DatabaseHelper.getAllRows("RETUR_PENJUALAN", r => String(r.reference_id) === String(idempotencyKey));
         if (existingReturn.length > 0) {
@@ -380,79 +415,95 @@ const SalesService = (function() {
         }
       }
 
-      const qtyRet = parseInt(quantityToReturn, 10);
-      if (isNaN(qtyRet) || qtyRet <= 0) throw new Error("Kuantitas retur harus positif.");
-      if (!reason || reason.trim().length < 5) throw new Error("Alasan retur wajib diisi minimal 5 karakter.");
+      const qtyRet = Number(quantityToReturn);
+      if (!Number.isInteger(qtyRet) || qtyRet <= 0) throw new Error("Kuantitas retur harus bilangan bulat positif.");
+      if (!reason || String(reason).trim().length < 5) throw new Error("Alasan retur wajib diisi minimal 5 karakter.");
 
       const detail = DatabaseHelper.getRowByPk("DETAIL_PENJUALAN", "sales_detail_id", salesDetailId);
       if (!detail) throw new Error("Detail penjualan " + salesDetailId + " tidak ditemukan.");
+      if (String(detail.settlement_status).toUpperCase() === "COLLECTED_BY_VENDOR") {
+        throw new Error("Retur untuk penjualan yang uangnya diterima langsung oleh vendor diselesaikan langsung dengan vendor (stok & uang tidak melalui kas toko).");
+      }
       if (String(detail.sales_id) !== String(salesId)) {
         throw new Error("Detail penjualan tidak sesuai dengan salesId.");
       }
 
       const now = new Date();
       const returnDate = returnDateInput ? new Date(returnDateInput) : now;
+      if (isNaN(returnDate.getTime())) throw new Error("Tanggal retur tidak valid.");
 
-      // Validasi Periode Buku: Memeriksa apakah periode tanggal RETUR masih OPEN
-      // Catatan: Retur atas penjualan bulan lalu yang sudah CLOSED tetap diizinkan
-      // selama periode bulan retur saat ini masih OPEN!
+      // Retur atas penjualan bulan lalu yang sudah CLOSED tetap diizinkan selama periode tanggal RETUR masih OPEN.
       if (typeof ClosingService !== "undefined" && ClosingService.assertPeriodOpenForTransaction) {
         ClosingService.assertPeriodOpenForTransaction(returnDate);
       }
 
-      // Validasi Akumulasi Kuantitas Retur:
-      // Tidak boleh mengembalikan lebih dari kuantitas yang terjual dikurangi kuantitas yang sudah pernah diretur
       const existingReturns = DatabaseHelper.getAllRows("RETUR_PENJUALAN", r => String(r.sales_detail_id) === String(salesDetailId));
-      const alreadyReturnedQty = existingReturns.reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
-      const currentDetailQty = Number(detail.quantity) || 0;
-      const unreturnedQty = currentDetailQty - alreadyReturnedQty;
+      const sumPrev = field => existingReturns.reduce((sum, r) => sum + DatabaseHelper.num(r[field]), 0);
+      const alreadyReturnedQty = sumPrev("quantity");
+      const detailQty = DatabaseHelper.num(detail.quantity);
+      const unreturnedQty = detailQty - alreadyReturnedQty;
 
       if (unreturnedQty <= 0) {
-        throw new Error("Seluruh kuantitas pada item penjualan ini (" + currentDetailQty + " unit) sudah pernah diretur sebelumnya.");
+        throw new Error("Seluruh kuantitas pada item penjualan ini (" + detailQty + " unit) sudah pernah diretur sebelumnya.");
       }
       if (qtyRet > unreturnedQty) {
-        throw new Error("Kuantitas retur (" + qtyRet + ") melebihi sisa kuantitas yang dapat diretur (" + unreturnedQty + " dari " + currentDetailQty + " terjual).");
+        throw new Error("Kuantitas retur (" + qtyRet + ") melebihi sisa kuantitas yang dapat diretur (" + unreturnedQty + " dari " + detailQty + " terjual).");
       }
+
+      // Pro-rata exact: retur terakhir mengambil seluruh sisa nilai sehingga total retur = nilai baris asli.
+      const isFinalReturn = qtyRet === unreturnedQty;
+      const prorate = (total, field) => isFinalReturn
+        ? Math.round(total - sumPrev(field))
+        : Math.round(total * qtyRet / detailQty);
 
       const ownership = detail.item_ownership;
       const variantId = detail.variant_id;
-      const unitSellingPrice = Number(detail.selling_price) || 0;
-      const refundAmount = qtyRet * unitSellingPrice;
+      const lineSubtotal = DatabaseHelper.num(detail.subtotal) || DatabaseHelper.num(detail.selling_price) * detailQty;
+      const lineDiscount = DatabaseHelper.num(detail.line_discount);
+
+      const discountReversal = prorate(lineDiscount, "discount_reversal");
+      const grossReversal = isFinalReturn
+        ? Math.round(lineSubtotal - (sumPrev("refund_amount") + sumPrev("discount_reversal")))
+        : Math.round(lineSubtotal * qtyRet / detailQty);
+      const refundAmount = grossReversal - discountReversal; // uang yang benar-benar dikembalikan ke customer
+
       let hppReversal = 0;
       let crocsIncentiveReversal = 0;
       let vendorPayableReversal = 0;
+      let revenueReversal = 0;
 
       if (ownership === "OWNED") {
-        hppReversal = qtyRet * (Number(detail.hpp_unit) || 0);
-        // Kembalikan stok fisik & batch remaining_qty
-        InventoryService.returnOwnedStockToBatch(salesId, variantId, detail.batch_id, qtyRet, reason, createdBy);
+        hppReversal = prorate(DatabaseHelper.num(detail.total_hpp), "hpp_reversal");
+        revenueReversal = refundAmount;
+        InventoryService.returnOwnedStockToBatch(salesId, variantId, detail.batch_id, qtyRet, reason, createdBy, hppReversal);
+        if (typeof VendorService !== "undefined" && VendorService.reverseSaleIncentive) {
+          VendorService.reverseSaleIncentive(salesDetailId, qtyRet, returnDate, salesId, createdBy);
+        }
 
       } else if (ownership === "CONSIGNMENT") {
-        crocsIncentiveReversal = qtyRet * (Number(detail.crocs_incentive_unit) || 0);
-        vendorPayableReversal = qtyRet * (Number(detail.vendor_payable_unit) || 0);
+        crocsIncentiveReversal = prorate(DatabaseHelper.num(detail.total_crocs_incentive), "crocs_incentive_reversal");
+        vendorPayableReversal = qtyRet * DatabaseHelper.num(detail.vendor_payable_unit);
+        revenueReversal = crocsIncentiveReversal - discountReversal;
 
-        // Kembalikan stok konsinyasi fisik dan pulihkan lot konsinyasi spesifik
         InventoryService.returnConsignmentStock(salesId, variantId, detail.vendor_id, qtyRet, reason, createdBy, detail.batch_id);
 
-        // Penyesuaian Finansial Kewajiban & Piutang Vendor:
-        const currentPaid = Number(detail.vendor_paid_amount) || 0;
-        const currentTotalPayable = Number(detail.total_vendor_payable) || 0;
-
+        // Penyesuaian kewajiban vendor. Kelebihan bayar (sudah ditransfer) dipindah ke KLAIM_VENDOR
+        // sehingga vendor_remaining_payable tidak pernah negatif dan tidak terhitung dua kali.
+        const currentPaid = DatabaseHelper.num(detail.vendor_paid_amount);
+        const currentTotalPayable = DatabaseHelper.num(detail.total_vendor_payable);
         const newTotalPayable = Math.max(0, currentTotalPayable - vendorPayableReversal);
-        const newRemainingPayable = newTotalPayable - currentPaid;
+        // Hanya bagian pembayaran yang belum "dipindah" ke klaim sebelumnya
+        const priorClaims = DatabaseHelper.getAllRows("KLAIM_VENDOR", c => String(c.source_sales_detail_id) === String(salesDetailId))
+          .reduce((s, c) => s + DatabaseHelper.num(c.claim_amount), 0);
+        const effectivePaid = currentPaid - priorClaims;
+        const overpaid = Math.max(0, effectivePaid - newTotalPayable);
+        const newRemainingPayable = Math.max(0, newTotalPayable - effectivePaid);
 
-        let newSettlementStatus = "UNPAID";
-        if (currentPaid > 0) {
-          if (newRemainingPayable < 0) {
-            newSettlementStatus = "OVERPAID_CLAIM"; // Piutang Vendor (Kelebihan bayar)
-          } else if (newRemainingPayable === 0) {
-            newSettlementStatus = "PAID";
-          } else {
-            newSettlementStatus = "PARTIAL";
-          }
-        } else {
-          newSettlementStatus = newRemainingPayable === 0 ? "CANCELLED" : "UNPAID";
-        }
+        let newSettlementStatus;
+        if (newTotalPayable === 0) newSettlementStatus = "CANCELLED";
+        else if (newRemainingPayable === 0) newSettlementStatus = "PAID";
+        else if (effectivePaid > 0) newSettlementStatus = "PARTIAL";
+        else newSettlementStatus = "UNPAID";
 
         DatabaseHelper.updateRowByPk("DETAIL_PENJUALAN", "sales_detail_id", salesDetailId, {
           total_vendor_payable: newTotalPayable,
@@ -460,36 +511,30 @@ const SalesService = (function() {
           settlement_status: newSettlementStatus
         });
 
-        if (newRemainingPayable < 0) {
-          const claimAmount = Math.abs(newRemainingPayable);
-          const claimId = "CLM-" + Utilities.formatDate(returnDate, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+        if (overpaid > 0) {
+          const claimId = DatabaseHelper.newId("CLM", returnDate);
           DatabaseHelper.insertRow("KLAIM_VENDOR", {
             claim_id: claimId,
             claim_date: returnDate,
             vendor_id: detail.vendor_id,
             source_sales_detail_id: salesDetailId,
             source_sales_id: salesId,
-            claim_amount: claimAmount,
+            claim_amount: overpaid,
             compensated_amount: 0,
-            remaining_claim: claimAmount,
+            remaining_claim: overpaid,
             claim_status: "ACTIVE",
             notes: "Klaim piutang retur dari penjualan " + salesId + " (" + qtyRet + " unit). Alasan: " + reason,
             created_by: createdBy,
             created_at: now
           });
-
-          DatabaseHelper.logActivity(
-            createdBy,
-            "VENDOR_RECEIVABLE_CLAIM",
-            "VENDOR",
-            detail.vendor_id,
-            "Retur barang konsinyasi menghasilkan PIUTANG VENDOR sebesar Rp" + claimAmount + " (Claim ID: " + claimId + ") pada vendor " + detail.vendor_id + ". Nominal ini akan memotong transfer settlement berikutnya."
-          );
+          DatabaseHelper.logActivity(createdBy, "VENDOR_RECEIVABLE_CLAIM", "VENDOR", detail.vendor_id,
+            "Retur barang konsinyasi menghasilkan PIUTANG VENDOR sebesar Rp" + overpaid + " (Claim ID: " + claimId + ").");
         }
+      } else {
+        throw new Error("Jenis kepemilikan item tidak dikenal: " + ownership);
       }
 
-      // Catat Baris Resmi di RETUR_PENJUALAN
-      const returnId = "RET-" + Utilities.formatDate(returnDate, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const returnId = DatabaseHelper.newId("RET", returnDate);
       DatabaseHelper.insertRow("RETUR_PENJUALAN", {
         return_id: returnId,
         return_date: returnDate,
@@ -505,19 +550,15 @@ const SalesService = (function() {
         hpp_reversal: hppReversal,
         crocs_incentive_reversal: crocsIncentiveReversal,
         vendor_payable_reversal: vendorPayableReversal,
+        discount_reversal: discountReversal,
+        revenue_reversal: revenueReversal,
         reason: reason,
         created_by: createdBy,
         created_at: now
       });
 
-      // Catat mutasi log
-      DatabaseHelper.logActivity(
-        createdBy,
-        "RETURN_SALE_ITEM",
-        "SALES",
-        salesDetailId,
-        "Retur " + qtyRet + " unit pada " + salesDetailId + ". Alasan: " + reason
-      );
+      DatabaseHelper.logActivity(createdBy, "RETURN_SALE_ITEM", "SALES", salesDetailId,
+        "Retur " + qtyRet + " unit pada " + salesDetailId + ". Refund: Rp" + refundAmount + ". Alasan: " + reason);
 
       return {
         success: true,
@@ -526,7 +567,10 @@ const SalesService = (function() {
         salesId: salesId,
         salesDetailId: salesDetailId,
         returnedQty: qtyRet,
-        ownership: ownership
+        ownership: ownership,
+        refund_amount: refundAmount,
+        hpp_reversal: hppReversal,
+        revenue_reversal: revenueReversal
       };
     });
   }

@@ -21,6 +21,12 @@ const AuthService = (function() {
    * Menghasilkan string heksadesimal acak berkekuatan kriptografis
    */
   function generateRandomHex(length) {
+    // Utamakan sumber acak kriptografis (UUID v4 dari runtime); fallback hanya untuk lingkungan uji.
+    if (typeof Utilities !== "undefined" && typeof Utilities.getUuid === "function") {
+      let out = "";
+      while (out.length < length) out += Utilities.getUuid().replace(/-/g, "");
+      return out.substring(0, length).toLowerCase();
+    }
     const byteLength = Math.ceil(length / 2);
     const bytes = [];
     for (let i = 0; i < byteLength; i++) {
@@ -301,7 +307,8 @@ const AuthService = (function() {
     if (session.valid) {
       DatabaseHelper.updateRowByPk("USERS", "user_id", session.user.user_id, {
         session_token: "",
-        session_expires_at: ""
+        session_expires_at: "",
+        sessions_revoked_at: new Date()
       });
       DatabaseHelper.logActivity(session.user.user_id, "LOGOUT", "AUTH", session.user.user_id, "Logout berhasil.");
     }
@@ -342,7 +349,67 @@ const AuthService = (function() {
     return user;
   }
 
+  /**
+   * Ganti password.
+   * - Tanpa targetUsername: user mengganti password sendiri (wajib password lama benar).
+   * - Dengan targetUsername: hanya OWNER, untuk me-reset password user lain (mis. admin lupa password).
+   * Sesi lain milik user target diputus; sesi pemanggil tetap aktif bila mengganti password sendiri.
+   */
+  function changePassword(token, oldPassword, newPassword, targetUsername) {
+    const caller = requireSession(token);
+    const pwd = String(newPassword || "");
+    if (pwd.length < 10) throw new Error("Password baru minimal 10 karakter.");
+    if (!/[A-Za-z]/.test(pwd) || !/[0-9]/.test(pwd)) throw new Error("Password baru wajib mengandung huruf dan angka.");
+
+    const selfChange = !targetUsername || String(targetUsername).trim().toLowerCase() === String(caller.username).toLowerCase();
+    let target;
+    if (selfChange) {
+      target = DatabaseHelper.getRowByPk("USERS", "user_id", caller.user_id);
+      if (!target || !verifyPassword(String(oldPassword || ""), target.password_hash)) {
+        throw new Error("Password lama salah.");
+      }
+      if (verifyPassword(pwd, target.password_hash)) throw new Error("Password baru tidak boleh sama dengan password lama.");
+    } else {
+      if (caller.role !== "OWNER") throw new Error("403 Forbidden: Hanya Owner yang dapat me-reset password user lain.");
+      const uname = String(targetUsername).trim().toLowerCase();
+      target = DatabaseHelper.getAllRows("USERS", u => String(u.username).toLowerCase() === uname)[0];
+      if (!target) throw new Error("User '" + targetUsername + "' tidak ditemukan.");
+    }
+
+    const updates = { password_hash: hashPassword(pwd), failed_attempts: 0, locked_until: "", updated_at: new Date() };
+    // Cabut semua token lama milik user target. Untuk ganti password sendiri, sesi pemanggil saat ini tetap dipertahankan
+    // (session_token tidak dihapus), tapi token lain dari perangkat lain tidak bisa dihidupkan lagi.
+    updates.sessions_revoked_at = new Date();
+    if (!selfChange) { updates.session_token = ""; updates.session_expires_at = ""; }
+    DatabaseHelper.updateRowByPk("USERS", "user_id", target.user_id, updates);
+    DatabaseHelper.logActivity(caller.user_id, selfChange ? "CHANGE_PASSWORD" : "RESET_PASSWORD", "AUTH", target.user_id,
+      selfChange ? "Password diganti oleh pemilik akun." : "Password user " + target.username + " di-reset oleh Owner.");
+    return { success: true, message: selfChange ? "Password berhasil diganti." : "Password " + target.username + " berhasil di-reset." };
+  }
+
+  /**
+   * Owner mengaktifkan / menonaktifkan akun ADMIN (akun nonaktif tidak bisa login; sesi aktifnya langsung tidak berlaku).
+   */
+  function setUserActive(ownerToken, username, active) {
+    const caller = requireOwner(ownerToken);
+    const clean = String(username || "").trim().toLowerCase();
+    const rows = DatabaseHelper.getAllRows("USERS", u => String(u.username).toLowerCase() === clean);
+    if (rows.length === 0) throw new Error("Akun '" + clean + "' tidak ditemukan.");
+    const target = rows[0];
+    if (String(target.role).toUpperCase() === "OWNER") throw new Error("Akun Owner tidak bisa dinonaktifkan dari sini.");
+    if (String(target.username).toLowerCase() === String(caller.username).toLowerCase()) throw new Error("Tidak bisa menonaktifkan akun sendiri.");
+    const isActive = active === true || String(active).toLowerCase() === "true";
+    const upd = { is_active: isActive };
+    if (!isActive) upd.session_token = "";
+    DatabaseHelper.updateRowByPk("USERS", "user_id", target.user_id, upd);
+    DatabaseHelper.logActivity(caller.username, isActive ? "ACTIVATE_USER" : "DEACTIVATE_USER", "AUTH", target.user_id,
+      "Akun " + target.username + (isActive ? " diaktifkan" : " dinonaktifkan") + " oleh Owner.");
+    return { success: true, username: target.username, is_active: isActive };
+  }
+
   return {
+    setUserActive: setUserActive,
+    changePassword: changePassword,
     hashPassword: hashPassword,
     verifyPassword: verifyPassword,
     setupOwnerAccount: setupOwnerAccount,

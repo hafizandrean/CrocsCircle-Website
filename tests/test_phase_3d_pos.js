@@ -188,6 +188,7 @@ loadBackendFile('StorefrontService.gs', 'StorefrontService');
 
 // Initialize database schema
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 // Setup Users
 AuthService.setupOwnerAccount("hafiz", "Hafiz Owner", "HafizOwner2026!");

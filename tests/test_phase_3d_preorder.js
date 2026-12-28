@@ -191,6 +191,11 @@ loadBackendFile('StorefrontService.gs', 'StorefrontService');
 
 // Initialize Database Schema
 initializeCrocsCircleDatabase();
+// Suite ini menguji mode pengakuan omzet PO "SETTLEMENT" (omzet diakui saat lunas).
+// Mode default sistem adalah "DELIVERY" (lunas & diserahkan) — diuji di tests/test_audit_regression.js.
+DatabaseHelper.updateRowByPk("PENGATURAN", "setting_key", "PO_REVENUE_RECOGNITION", { setting_value: "SETTLEMENT" });
+// Pembayaran tanpa payment_date memakai tanggal hari ini, jadi pengakuan diuji pada bulan berjalan.
+const CURRENT_PERIOD = new Date().getFullYear() + "-" + String(new Date().getMonth() + 1).padStart(2, "0");
 
 // Helper for finding a single row
 function findRow(tableName, filterFn) {
@@ -331,7 +336,7 @@ assert(po1Payments.length === 1, "Terdapat 1 baris pembayaran DP di PEMBAYARAN_P
 assert(Number(po1Payments[0].amount) === 500000, "Nominal DP Rp500.000 tercatat di PEMBAYARAN_PO");
 
 // Bukti: DP BUKAN OMZET
-const recognizedPO1 = POService.getRecognizedMonthlyPO("2026-11");
+const recognizedPO1 = POService.getRecognizedMonthlyPO(CURRENT_PERIOD);
 const po1InRecognized = (recognizedPO1.records || []).find(p => p.po_id === po1Result.po_id);
 assert(!po1InRecognized, "PO berstatus PARTIAL (hanya bayar DP) TIDAK diakui dalam omzet bulanan (DP adalah Liabilitas)");
 
@@ -390,7 +395,7 @@ assert(sumPayments === 1250000, `Total pembayaran masuk adalah Rp${sumPayments.t
 // SKENARIO 4: Pengakuan Omzet Pre-Order (100% Omzet Diakui pada Bulan settlement_date)
 // ---------------------------------------------------------------------------
 console.log("\n▶ Skenario 4: Pengakuan Omzet Pre-Order (100% Omzet Diakui pada Bulan settlement_date)");
-const recognizedAfterSettlement = POService.getRecognizedMonthlyPO("2026-11");
+const recognizedAfterSettlement = POService.getRecognizedMonthlyPO(CURRENT_PERIOD);
 const po1Recognized = (recognizedAfterSettlement.records || []).find(p => p.po_id === po1Result.po_id);
 
 assert(Boolean(po1Recognized), "PO 1 sekarang resmi diakui dalam omzet bulanan periode 2026-11");
@@ -459,7 +464,7 @@ const fulfillMutation = findRow("MUTASI_STOK", m => (m.movement_type === "PO_FUL
 assert(Boolean(fulfillMutation), "Tercatat baris mutasi fulfillment di MUTASI_STOK");
 
 // Bukti: ZERO OMZET GANDA! Omzet tetap diakui 1 kali saja berdasarkan settlement_date
-const recognizedAfterFulfill = POService.getRecognizedMonthlyPO("2026-11");
+const recognizedAfterFulfill = POService.getRecognizedMonthlyPO(CURRENT_PERIOD);
 const countPo1 = (recognizedAfterFulfill.records || []).filter(p => p.po_id === po1Result.po_id).length;
 assert(countPo1 === 1, "PO 1 hanya terhitung tepat 1 kali dalam omzet (Zero Omzet Ganda)");
 

@@ -160,6 +160,7 @@ const vendorCode = fs.readFileSync(path.join(__dirname, '..', 'src', 'backend', 
 
 // Initialize Database (22 Tables)
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 // Setup Owner Account for callerToken
 AuthService.setupOwnerAccount("owner_hafiz", "Hafiz", "RahasiaHafiz2026!");

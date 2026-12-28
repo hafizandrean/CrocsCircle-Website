@@ -208,6 +208,7 @@ console.log("===================================================================
 
 // 0. Setup Clean Database & Auth
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 AuthService.setupOwnerAccount("hafiz", "Hafiz Owner", "HafizOwner2026!");
 const ownerLogin = AuthService.login("hafiz", "HafizOwner2026!");
 const ownerToken = ownerLogin.token;

@@ -12,7 +12,7 @@
   <style>
     .po-metrics-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 1rem;
       margin-bottom: 1.5rem;
     }
@@ -62,6 +62,39 @@
       padding: 10px 8px;
       font-size: 0.8rem;
     }
+    .po-guide { background: white; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.9rem 1rem; margin-bottom: 1.25rem; box-shadow: var(--shadow-sm); }
+    .po-guide-title { font-size: 0.8rem; font-weight: 800; color: var(--primary); margin-bottom: 0.6rem; }
+    .po-flow { display: flex; align-items: stretch; gap: 0.35rem; flex-wrap: wrap; }
+    .po-flow-step { flex: 1; min-width: 150px; background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; padding: 0.55rem 0.65rem; font-size: 0.78rem; display: flex; flex-direction: column; gap: 0.15rem; }
+    .po-flow-step .n { width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: white; font-size: 0.68rem; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+    .po-flow-step small { color: var(--text-muted); font-size: 0.7rem; line-height: 1.35; }
+    .po-flow-step.done { background: #ECFDF5; border-color: #A7F3D0; }
+    .po-flow-step.done .n { background: #059669; }
+    .po-flow-arrow { display: flex; align-items: center; color: #94A3B8; font-size: 0.7rem; }
+    .po-metric-label { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); }
+    .po-metric-label .fa-circle-info { font-size: 0.65rem; color: #94A3B8; }
+    .po-metric-value { font-size: 1.3rem; font-weight: 800; }
+    .po-metric-sub { font-size: 0.7rem; color: var(--text-muted); }
+    .po-tabs { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+    .po-tab { border: 1px solid var(--border); background: white; color: var(--text-main); padding: 0.45rem 0.8rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; gap: 0.35rem; align-items: center; }
+    .po-tab span { background: #F1F5F9; border-radius: 999px; padding: 0 0.45rem; font-size: 0.7rem; }
+    .po-tab.active { background: var(--primary); color: white; border-color: var(--primary); }
+    .po-tab.active span { background: rgba(255,255,255,0.2); }
+    .po-tab.prospect { border-style: dashed; }
+    .po-tab-hint { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.75rem; min-height: 1em; }
+    .po-steps { display: flex; gap: 3px; margin-bottom: 0.25rem; }
+    .po-steps i { width: 26px; height: 6px; border-radius: 3px; background: #E2E8F0; display: block; }
+    .po-steps i.on { background: #059669; }
+    .po-steps i.warn { background: #F59E0B; }
+    .po-steps i.bad { background: #DC2626; }
+    .po-step-text { font-size: 0.72rem; color: var(--text-main); font-weight: 600; }
+    .po-step-sub { font-size: 0.68rem; color: var(--text-muted); }
+    .po-meta { font-size: 0.68rem; color: #64748B; margin-top: 0.15rem; }
+    .stage-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; }
+    .stage-BELUM_BAYAR { background: #FEF3C7; color: #92400E; }
+    .stage-TANYA { background: #F1F5F9; color: #475569; }
+    .stage-JADI_PO { background: #DCFCE7; color: #166534; }
+    .stage-BATAL { background: #FEE2E2; color: #991B1B; }
   </style>
 </head>
 <body>
@@ -151,51 +184,62 @@
         </div>
       </header>
 
+      <!-- SECTION 0: CARA MEMBACA -->
+      <div class="po-guide">
+        <div class="po-guide-title"><i class="fa-solid fa-route"></i> Alur satu pesanan Pre-Order</div>
+        <div class="po-flow">
+          <div class="po-flow-step"><span class="n">1</span><b>Calon pembeli</b><small>Tanya / pilih barang di WA (data CRM). Belum ada uang masuk.</small></div>
+          <div class="po-flow-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+          <div class="po-flow-step"><span class="n">2</span><b>Bayar DP / lunas</b><small>Uangnya masuk rekening, tapi <u>belum</u> dihitung omzet. Statusnya titipan pelanggan.</small></div>
+          <div class="po-flow-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+          <div class="po-flow-step"><span class="n">3</span><b>Dipesan ke supplier</b><small>Barang dipesan ke vendor, lalu ditunggu sampai tiba.</small></div>
+          <div class="po-flow-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+          <div class="po-flow-step"><span class="n">4</span><b>Diserahkan</b><small>Barang sampai ke tangan pelanggan.</small></div>
+          <div class="po-flow-arrow"><i class="fa-solid fa-chevron-right"></i></div>
+          <div class="po-flow-step done"><span class="n"><i class="fa-solid fa-check"></i></span><b>Selesai</b><small>Lunas <u>dan</u> sudah diserahkan. Baru sekarang masuk omzet &amp; laba bulan itu.</small></div>
+        </div>
+      </div>
+
       <!-- SECTION 1: METRICS PRE-ORDER -->
       <div class="po-metrics-grid">
         <div class="po-metric-card">
-          <div class="po-metric-icon" style="background: #E0F2FE; color: #0369A1;">
-            <i class="fa-solid fa-boxes-packing"></i>
-          </div>
+          <div class="po-metric-icon" style="background: #ECFDF5; color: #059669;"><i class="fa-solid fa-circle-check"></i></div>
           <div>
-            <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted);">TOTAL PO AKTIF</div>
-            <div style="font-size: 1.35rem; font-weight: 800; color: var(--primary);" id="metricActivePOCount">0</div>
+            <div class="po-metric-label">PO SELESAI</div>
+            <div class="po-metric-value" style="color: #047857;" id="metricDoneCount">0</div>
+            <div class="po-metric-sub" id="metricDoneValue">Rp0 sudah jadi omzet</div>
           </div>
         </div>
-
         <div class="po-metric-card">
-          <div class="po-metric-icon" style="background: #FEF3C7; color: #D97706;">
-            <i class="fa-solid fa-hand-holding-dollar"></i>
-          </div>
+          <div class="po-metric-icon" style="background: #E0F2FE; color: #0369A1;"><i class="fa-solid fa-boxes-packing"></i></div>
           <div>
-            <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: flex; align-items: center; gap: 0.25rem;">
-              DANA TITIPAN DP
-              <i class="fa-solid fa-circle-info" title="Uang muka pelanggan - dicatat sebagai Liabilitas bukan Omzet" style="font-size: 0.68rem; color: #94A3B8;"></i>
-            </div>
-            <div style="font-size: 1.25rem; font-weight: 800; color: #B45309;" id="metricTotalDPAmount">Rp0</div>
+            <div class="po-metric-label">PO MASIH BERJALAN</div>
+            <div class="po-metric-value" style="color: var(--primary);" id="metricActivePOCount">0</div>
+            <div class="po-metric-sub" id="metricActiveDetail">-</div>
           </div>
         </div>
-
         <div class="po-metric-card">
-          <div class="po-metric-icon" style="background: #F3E8FF; color: #7E22CE;">
-            <i class="fa-solid fa-truck-ramp-box"></i>
-          </div>
+          <div class="po-metric-icon" style="background: #FEF3C7; color: #D97706;"><i class="fa-solid fa-hand-holding-dollar"></i></div>
           <div>
-            <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted);">BARANG TELAH TIBA</div>
-            <div style="font-size: 1.35rem; font-weight: 800; color: #7E22CE;" id="metricReceivedPOCount">0</div>
+            <div class="po-metric-label" title="Uang pelanggan yang sudah masuk untuk PO yang belum selesai. Belum dihitung omzet.">UANG PO DIPEGANG <i class="fa-solid fa-circle-info"></i></div>
+            <div class="po-metric-value" style="color: #B45309;" id="metricTotalDPAmount">Rp0</div>
+            <div class="po-metric-sub">sudah dibayar, PO belum selesai</div>
           </div>
         </div>
-
         <div class="po-metric-card">
-          <div class="po-metric-icon" style="background: #ECFDF5; color: #059669;">
-            <i class="fa-solid fa-chart-line"></i>
-          </div>
+          <div class="po-metric-icon" style="background: #FEE2E2; color: #B91C1C;"><i class="fa-solid fa-file-invoice-dollar"></i></div>
           <div>
-            <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: flex; align-items: center; gap: 0.25rem;">
-              OMZET PO DIAKUI (BULAN INI)
-              <i class="fa-solid fa-circle-check" title="Omzet resmi yang telah LUNAS pada bulan berjalan" style="font-size: 0.68rem; color: var(--accent);"></i>
-            </div>
-            <div style="font-size: 1.25rem; font-weight: 800; color: #047857;" id="metricRecognizedOmzet">Rp0</div>
+            <div class="po-metric-label" title="Total yang masih harus dibayar pelanggan.">SISA TAGIHAN PELANGGAN <i class="fa-solid fa-circle-info"></i></div>
+            <div class="po-metric-value" style="color: #B91C1C;" id="metricReceivable">Rp0</div>
+            <div class="po-metric-sub" id="metricReceivableWho">-</div>
+          </div>
+        </div>
+        <div class="po-metric-card">
+          <div class="po-metric-icon" style="background: #F3E8FF; color: #7E22CE;"><i class="fa-solid fa-user-clock"></i></div>
+          <div>
+            <div class="po-metric-label">CALON PEMBELI (CRM)</div>
+            <div class="po-metric-value" style="color: #7E22CE;" id="metricProspectCount">0</div>
+            <div class="po-metric-sub" id="metricProspectDetail">belum bayar, tidak masuk keuangan</div>
           </div>
         </div>
       </div>
@@ -249,33 +293,113 @@
         </div>
       </div>
 
+      <!-- SECTION 2b: TAB STATUS -->
+      <div class="po-tabs" id="poTabs">
+        <button class="po-tab active" data-tab="ALL" onclick="setPoTab('ALL')">Semua <span id="tabCountALL">0</span></button>
+        <button class="po-tab" data-tab="DONE" onclick="setPoTab('DONE')"><i class="fa-solid fa-circle-check"></i> Selesai <span id="tabCountDONE">0</span></button>
+        <button class="po-tab" data-tab="RUNNING" onclick="setPoTab('RUNNING')"><i class="fa-solid fa-spinner"></i> Masih berjalan <span id="tabCountRUNNING">0</span></button>
+        <button class="po-tab" data-tab="DP" onclick="setPoTab('DP')"><i class="fa-solid fa-hand-holding-dollar"></i> Baru DP <span id="tabCountDP">0</span></button>
+        <button class="po-tab" data-tab="UNPAID" onclick="setPoTab('UNPAID')"><i class="fa-solid fa-clock"></i> Belum bayar <span id="tabCountUNPAID">0</span></button>
+        <button class="po-tab" data-tab="CANCEL" onclick="setPoTab('CANCEL')"><i class="fa-solid fa-ban"></i> Batal <span id="tabCountCANCEL">0</span></button>
+        <button class="po-tab prospect" data-tab="PROSPECT" onclick="setPoTab('PROSPECT')"><i class="fa-solid fa-user-clock"></i> Calon pembeli (CRM) <span id="tabCountPROSPECT">0</span></button>
+      </div>
+      <div class="po-tab-hint" id="poTabHint"></div>
+
       <!-- SECTION 3: DATA TABLE PRE-ORDER -->
-      <div style="background: white; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); overflow: hidden;">
+      <div id="poTableWrap" style="background: white; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); overflow: hidden;">
         <div style="overflow-x: auto;">
           <table style="width: 100%; border-collapse: collapse;" class="po-table admin-table">
             <thead>
               <tr style="background: #F8FAFC; border-bottom: 1.5px solid var(--border);">
                 <th style="text-align: left;">No. PO & Tanggal</th>
                 <th style="text-align: left;">Pelanggan & Kontak</th>
-                <th style="text-align: left;">Produk & Varian</th>
+                <th style="text-align: left;">Produk, Batch & PJ</th>
                 <th style="text-align: right;">Total Tagihan</th>
                 <th style="text-align: right;">Terbayar (DP/Lunas)</th>
                 <th style="text-align: right;">Sisa Tagihan</th>
-                <th style="text-align: center;">Status Bayar</th>
-                <th style="text-align: center;">Pengadaan Supplier</th>
-                <th style="text-align: center;">Penyerahan</th>
+                <th style="text-align: left;">Progres</th>
                 <th style="text-align: center;">Aksi</th>
               </tr>
             </thead>
             <tbody id="poTableBody">
               <tr>
-                <td colspan="10" style="text-align: center; padding: 3rem; color: var(--text-muted);">
+                <td colspan="8" style="text-align: center; padding: 3rem; color: var(--text-muted);">
                   <i class="fa-solid fa-spinner fa-spin" style="font-size: 1.8rem; color: var(--accent); margin-bottom: 0.5rem;"></i>
                   <p>Memuat daftar pesanan Pre-Order...</p>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- SECTION 4: CALON PEMBELI DARI CRM -->
+      <div id="prospectWrap" style="display: none; background: white; border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); overflow: hidden;">
+        <div style="padding: 0.85rem 1rem; border-bottom: 1px solid var(--border); background: #FAF5FF; font-size: 0.8rem; color: #581C87; line-height: 1.5;">
+          <b><i class="fa-solid fa-circle-info"></i> Calon pembeli dari sheet CRM.</b> Mereka sudah chat atau memilih barang tapi <b>belum membayar apa pun</b>, jadi tidak dihitung di tagihan, kas, maupun laba.
+          Begitu mereka bayar DP, klik <b>Jadikan PO</b>: form PO terisi otomatis dan prospek ditandai "Sudah jadi PO".
+          <div style="margin-top:0.6rem;"><button class="btn btn-primary btn-sm" onclick="openProspectModal()"><i class="fa-solid fa-user-plus"></i> Catat Calon Pembeli Baru</button>
+          <span style="margin-left:0.5rem;">Pakai ini setiap ada yang chat tanya / pilih barang tapi belum bayar.</span></div>
+        </div>
+        <div style="overflow-x: auto;">
+          <table style="width: 100%; border-collapse: collapse;" class="po-table admin-table">
+            <thead>
+              <tr style="background: #F8FAFC; border-bottom: 1.5px solid var(--border);">
+                <th style="text-align: left;">Batch & Tgl Chat</th>
+                <th style="text-align: left;">Calon Pembeli</th>
+                <th style="text-align: left;">Barang yang Diminati</th>
+                <th style="text-align: right;">Harga</th>
+                <th style="text-align: left;">Tahap</th>
+                <th style="text-align: left;">PJ</th>
+                <th style="text-align: center;">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="prospectTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Modal: Catat calon pembeli baru -->
+      <div id="prospectModal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:1000; align-items:center; justify-content:center; padding:1rem;">
+        <div style="background:white; border-radius:12px; width:100%; max-width:560px; max-height:92vh; overflow-y:auto;">
+          <div style="padding:1rem 1.25rem; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+            <h3 style="margin:0; font-size:1.05rem;"><i class="fa-solid fa-user-plus" style="color:var(--primary);"></i> Catat Calon Pembeli</h3>
+            <button onclick="closeProspectModal()" style="border:none; background:none; font-size:1.3rem; cursor:pointer;">&times;</button>
+          </div>
+          <div style="padding:1.25rem;">
+            <div class="form-guide" style="display:block; margin-bottom:1rem; font-size:0.8rem;">Calon pembeli <b>tidak masuk</b> ke kas, tagihan, atau laba. Ini hanya daftar follow-up chat. Kalau nanti bayar DP, klik <b>Jadikan PO</b>.</div>
+            <div class="form-row">
+              <div><label class="form-label">Nama pelanggan *</label><input type="text" id="prsName" class="form-input" placeholder="Nama di chat WA"></div>
+              <div><label class="form-label">Nomor WhatsApp</label><input type="tel" id="prsWa" class="form-input" placeholder="08xxxxxxxxxx"></div>
+            </div>
+            <div class="form-row" style="margin-top:0.75rem;">
+              <div><label class="form-label">Barang yang diminati</label><input type="text" id="prsProduct" class="form-input" placeholder="mis. Classic Clog / Crocband"></div>
+              <div><label class="form-label">Warna</label><input type="text" id="prsColor" class="form-input" placeholder="mis. Black"></div>
+            </div>
+            <div class="form-row" style="margin-top:0.75rem;">
+              <div><label class="form-label">Ukuran</label><input type="text" id="prsSize" class="form-input" placeholder="mis. M7/W9"></div>
+              <div><label class="form-label">Harga yang ditawarkan (Rp)</label><input type="number" id="prsPrice" class="form-input" min="0" placeholder="kosongkan kalau belum"></div>
+            </div>
+            <div class="form-row" style="margin-top:0.75rem;">
+              <div><label class="form-label">Tahap</label>
+                <select id="prsStage" class="form-input">
+                  <option value="TANYA">Baru tanya-tanya</option>
+                  <option value="BELUM_BAYAR">Sudah pilih barang, belum bayar</option>
+                </select></div>
+              <div><label class="form-label">Tanggal chat</label><input type="date" id="prsDate" class="form-input"></div>
+            </div>
+            <div class="form-row" style="margin-top:0.75rem;">
+              <div><label class="form-label">Batch PO</label><input type="text" id="prsBatch" list="poBatchList" class="form-input" placeholder="mis. Pre Order Batch 8"></div>
+              <div><label class="form-label">Penanggung jawab (PJ)</label>
+                <select id="prsPj" class="form-input"><option value="">-</option><option value="Hafiz">Hafiz</option><option value="Harits">Harits</option></select></div>
+            </div>
+            <div style="margin-top:0.75rem;"><label class="form-label">Catatan</label><input type="text" id="prsNotes" class="form-input" placeholder="mis. minta difollow-up minggu depan"></div>
+            <div id="prsAlert" style="display:none; margin-top:0.75rem; color:#B91C1C; font-size:0.82rem;"></div>
+          </div>
+          <div style="padding:1rem 1.25rem; border-top:1px solid var(--border); display:flex; justify-content:flex-end; gap:0.5rem; background:#F8FAFC;">
+            <button class="btn btn-secondary" onclick="closeProspectModal()">Batal</button>
+            <button class="btn btn-primary" id="prsSaveBtn" onclick="submitProspect()"><i class="fa-solid fa-floppy-disk"></i> Simpan Calon Pembeli</button>
+          </div>
         </div>
       </div>
 
@@ -322,10 +446,17 @@
         </div>
       </div>
 
+      <div style="margin-bottom: 0.75rem;">
+        <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">Perkiraan Modal / HPP (Rp/Unit, harga beli dari supplier):</label>
+        <input type="number" id="newPoEstimatedHpp" value="" min="0" step="1000" placeholder="mis. 190000" style="width: 100%; padding: 0.5rem; border: 1.5px solid var(--border); border-radius: 6px; font-size: 0.85rem;">
+        <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 0.2rem;">Dipakai sebagai HPP sementara bila PO sudah lunas tapi barang belum datang (aturan "omzet PO saat lunas"). Diganti modal sebenarnya saat barang diserahkan.</div>
+      </div>
+
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 0.75rem;">
         <div>
           <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">Supplier / Vendor Pengadaan:</label>
-          <input type="text" id="newPoSupplier" placeholder="Contoh: Supplier Korea / Dzaki" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.82rem;">
+          <input type="text" id="newPoSupplier" list="poVendorList" placeholder="Pilih vendor (IDN, ITC, Dzaki, ...)" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.82rem;">
+          <datalist id="poVendorList"></datalist>
         </div>
         <div>
           <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">Estimasi Tiba (Target ETA):</label>
@@ -349,15 +480,36 @@
           <div>
             <label style="font-size: 0.72rem; color: #475569; display: block; margin-bottom: 0.2rem;">Nominal DP (Rp):</label>
             <input type="number" id="newPoDpAmount" value="0" min="0" step="50000" style="width: 100%; padding: 0.4rem; border: 1px solid #BBF7D0; border-radius: 6px; font-size: 0.8rem; font-weight: 700;">
+            <div style="display:flex;gap:4px;margin-top:4px;">
+              <button type="button" class="btn btn-sm btn-secondary" onclick="setPoDpPreset(0)">Belum DP</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="setPoDpPreset(0.5)">DP 50%</button>
+              <button type="button" class="btn btn-sm btn-secondary" onclick="setPoDpPreset(1)">Lunas</button>
+            </div>
           </div>
           <div>
             <label style="font-size: 0.72rem; color: #475569; display: block; margin-bottom: 0.2rem;">Metode Bayar:</label>
             <select id="newPoDpMethod" style="width: 100%; padding: 0.4rem; border: 1px solid #BBF7D0; border-radius: 6px; font-size: 0.8rem; background: white;">
-              <option value="TRANSFER_BCA">Transfer BCA</option>
-              <option value="QRIS">QRIS</option>
+              <option value="TRANSFER">Transfer ke rekening CrocsCircle</option>
+              <option value="QRIS">QRIS (masuk rekening CrocsCircle)</option>
               <option value="CASH">Tunai</option>
             </select>
           </div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 0.75rem;">
+        <div>
+          <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">Batch PO:</label>
+          <input type="text" id="newPoBatch" list="poBatchList" placeholder="mis. Pre Order Batch 8" style="width: 100%; font-size: 0.82rem;">
+          <datalist id="poBatchList"></datalist>
+        </div>
+        <div>
+          <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">PJ (yang pegang pesanan):</label>
+          <select id="newPoPj" style="width: 100%; font-size: 0.82rem;">
+            <option value="">—</option>
+            <option value="Hafiz">Hafiz</option>
+            <option value="Harits">Harits</option>
+          </select>
         </div>
       </div>
 
@@ -397,9 +549,9 @@
       <div style="margin-bottom: 0.75rem;">
         <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">Metode Pembayaran:</label>
         <select id="poPaymentMethodSelect" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.82rem; background: white;">
-          <option value="TRANSFER_BCA">Transfer Bank BCA</option>
-          <option value="QRIS">QRIS</option>
-          <option value="CASH">Tunai (Cash)</option>
+          <option value="TRANSFER">Transfer ke rekening CrocsCircle</option>
+          <option value="QRIS">QRIS (masuk rekening CrocsCircle)</option>
+          <option value="CASH">Tunai</option>
           <option value="DEBIT_CARD">Kartu Debit</option>
         </select>
       </div>
@@ -514,8 +666,9 @@
       <div style="margin-bottom: 0.75rem;">
         <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.25rem;">Metode Pengembalian Dana:</label>
         <select id="cancelPoRefundMethodSelect" style="width: 100%; padding: 0.45rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.8rem; background: white;">
-          <option value="TRANSFER_BCA">Transfer Bank BCA</option>
-          <option value="CASH">Tunai (Cash)</option>
+          <option value="TRANSFER">Transfer dari rekening CrocsCircle</option>
+          <option value="QRIS">QRIS / e-wallet</option>
+          <option value="CASH">Tunai</option>
         </select>
       </div>
 

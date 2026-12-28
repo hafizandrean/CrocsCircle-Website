@@ -135,12 +135,12 @@
         <div>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
             <h1 id="topbarTitle" style="margin: 0;">Terminal Kasir & Penjualan (POS)</h1>
-            <span id="posSessionBadge" style="display: inline-flex; align-items: center; gap: 0.4rem; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.75rem; font-weight: 700;">
+            <span id="posSessionBadge" style="display: none; align-items: center; gap: 0.4rem; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); font-size: 0.75rem; font-weight: 700;">
               <i class="fa-solid fa-circle-check" style="color: var(--accent);"></i>
               <span>Terminal Aktif</span>
             </span>
           </div>
-          <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem;">Pencatatan transaksi kasir instan, integrasi stok FIFO, lot konsinyasi vendor, dan konversi pesanan WhatsApp.</p>
+          <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem;">Catat penjualan langsung (offline, Shopee, WA). Stok otomatis berkurang.</p>
         </div>
         
         <!-- User Profile Pill -->
@@ -181,7 +181,7 @@
               </div>
               <select id="posOwnershipFilter" style="padding: 0.65rem; border: 1.5px solid var(--border); border-radius: 8px; font-size: 0.82rem; background: white;" onchange="renderPosVariants()">
                 <option value="ALL">Semua Kepemilikan</option>
-                <option value="OWNED">Stok Sendiri (OWNED)</option>
+                <option value="OWNED">Stok milik toko</option>
                 <option value="CONSIGNMENT">Konsinyasi Vendor</option>
               </select>
             </div>
@@ -231,10 +231,11 @@
             <div style="margin-bottom: 0.75rem;">
               <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.2rem;">Metode Pembayaran:</label>
               <select id="posPaymentMethod" style="width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.8rem; background: white;">
-                <option value="QRIS">QRIS (BCA / Nobu)</option>
-                <option value="TRANSFER_BCA">Transfer Bank BCA</option>
-                <option value="CASH">Tunai (Cash)</option>
+                <option value="QRIS">QRIS (masuk rekening CrocsCircle)</option>
+                <option value="CASH">Tunai</option>
+                <option value="TRANSFER">Transfer ke rekening CrocsCircle</option>
                 <option value="DEBIT_CARD">Kartu Debit</option>
+                <option value="DITERIMA_VENDOR">Uang diterima langsung oleh vendor (khusus barang titipan)</option>
               </select>
             </div>
 
@@ -325,15 +326,15 @@
           <table style="width: 100%; border-collapse: collapse;" class="admin-table">
             <thead>
               <tr style="background: #F8FAFC; border-bottom: 1.5px solid var(--border);">
-                <th style="padding: 10px; text-align: left; font-size: 0.8rem;">ID Penjualan</th>
+                <th style="padding: 10px; text-align: left; font-size: 0.8rem;">No. Nota</th>
                 <th style="padding: 10px; text-align: left; font-size: 0.8rem;">Tanggal</th>
                 <th style="padding: 10px; text-align: left; font-size: 0.8rem;">Pelanggan</th>
                 <th style="padding: 10px; text-align: center; font-size: 0.8rem;">Kanal</th>
                 <th style="padding: 10px; text-align: center; font-size: 0.8rem;">Metode Bayar</th>
-                <th style="padding: 10px; text-align: right; font-size: 0.8rem;">Bruto Diterima</th>
-                <th style="padding: 10px; text-align: right; font-size: 0.8rem;">Omzet Bersih</th>
-                <th class="owner-only-col" style="padding: 10px; text-align: right; font-size: 0.8rem; color: #991B1B;">HPP FIFO</th>
-                <th class="owner-only-col" style="padding: 10px; text-align: right; font-size: 0.8rem; color: #166534;">Laba Kotor</th>
+                <th style="padding: 10px; text-align: right; font-size: 0.8rem;">Uang Diterima</th>
+                <th style="padding: 10px; text-align: right; font-size: 0.8rem;">Omzet</th>
+                <th class="owner-only-col" style="padding: 10px; text-align: right; font-size: 0.8rem; color: #991B1B;">Modal</th>
+                <th class="owner-only-col" style="padding: 10px; text-align: right; font-size: 0.8rem; color: #166534;">Untung</th>
                 <th style="padding: 10px; text-align: center; font-size: 0.8rem;">Aksi</th>
               </tr>
             </thead>

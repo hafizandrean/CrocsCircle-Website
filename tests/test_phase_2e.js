@@ -207,6 +207,7 @@ let failed = 0;
 
 // Setup Database & Owner
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 AuthService.setupOwnerAccount("owner_admin", "Owner Admin", "SecureOwner2026!#");
 const ownerAuth = AuthService.login("owner_admin", "SecureOwner2026!#");
 const ownerToken = ownerAuth.token;
@@ -239,7 +240,7 @@ test("1. Omzet penjualan stok sendiri (snapshot actual price)", () => {
 });
 
 // TEST 2: Omzet PO Lunas
-test("2. Omzet PO lunas diakui pada settlement_date", () => {
+test("2. Omzet PO diakui saat lunas DAN diserahkan", () => {
   const poRes = POService.createPreOrder({
     order_date: new Date("2026-11-01T09:00:00"),
     customer_name: "Customer PO Lunas",
@@ -256,8 +257,14 @@ test("2. Omzet PO lunas diakui pada settlement_date", () => {
     amount: 500000,
     payment_method: "TRANSFER"
   });
+  // Aturan baru: lunas saja belum omzet (masih uang muka pelanggan) — wajib diserahkan
+  const repPaidOnly = FinancialService.calculateMonthlyIncomeStatement(testMonth, testYear);
+  POService.fulfillPO(poId, "OWNED", "TESTER", new Date("2026-11-10T15:00:00"));
 
   const rep = FinancialService.calculateMonthlyIncomeStatement(testMonth, testYear);
+  if (rep.revenue_breakdown.po_recognized_omzet - repPaidOnly.revenue_breakdown.po_recognized_omzet !== 500000) {
+    throw new Error("PO lunas yang belum diserahkan tidak boleh diakui; setelah diserahkan harus diakui Rp500.000");
+  }
   if (rep.revenue_breakdown.po_recognized_omzet < 500000) {
     throw new Error(`Expected po_recognized_omzet >= 500000, got ${rep.revenue_breakdown.po_recognized_omzet}`);
   }
@@ -309,6 +316,7 @@ test("4. PO hanya dihitung satu kali ketika lunas (tidak double count DP + pelun
   POService.recordPayment(poId, { payment_date: new Date("2026-11-05"), amount: 400000 });
   // Cicilan 2: 400.000 (LUNAS)
   POService.recordPayment(poId, { payment_date: new Date("2026-11-12"), amount: 400000 });
+  POService.fulfillPO(poId, "OWNED", "TESTER", new Date("2026-11-12T16:00:00"));
 
   const repAfter = FinancialService.calculateMonthlyIncomeStatement(testMonth, testYear);
   const diff = repAfter.revenue_breakdown.po_recognized_omzet - repBefore.revenue_breakdown.po_recognized_omzet;

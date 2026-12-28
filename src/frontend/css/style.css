@@ -870,3 +870,81 @@ button, input, select, textarea {
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   }
 }
+
+/* =========================================================================
+   ADMIN FORM KIT — satu gaya untuk semua form & tombol di portal admin.
+   Memakai :where() (spesifisitas 0) supaya gaya inline yang sudah ada tetap menang.
+   ========================================================================= */
+:where(.admin-layout, .modal-backdrop, .modal-overlay) :where(input[type="text"], input[type="number"], input[type="date"], input[type="search"],
+  input[type="tel"], input[type="email"], input[type="password"], input[type="url"], input:not([type]), select, textarea) {
+  font-family: inherit;
+  font-size: 0.86rem;
+  color: var(--text-main);
+  background: #FFF;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  max-width: 100%;
+}
+:where(.admin-layout, .modal-backdrop, .modal-overlay) :where(input, select, textarea):focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(55, 184, 157, 0.18);
+}
+:where(.admin-layout, .modal-backdrop, .modal-overlay) :where(input, select, textarea):disabled { background: #F8FAFC; color: var(--text-muted); }
+:where(.admin-layout, .modal-backdrop, .modal-overlay) :where(input[type="number"]) { font-variant-numeric: tabular-nums; }
+
+.form-input { width: 100%; display: block; }
+.form-label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--text-main); margin-bottom: 0.35rem; }
+.form-hint { display: block; font-size: 0.72rem; color: var(--text-muted); margin-top: 0.3rem; line-height: 1.4; }
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.9rem; margin-bottom: 1rem; }
+.form-row-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.9rem; margin-bottom: 1rem; }
+.form-row-full { margin-bottom: 1rem; }
+.form-row > div > .form-input, .form-row-3 > div > .form-input { width: 100%; }
+.form-section { background: #FFF; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1rem 1.1rem; margin-bottom: 1rem; box-shadow: var(--shadow-sm); }
+
+.alert-box { padding: 0.75rem 1rem; border-radius: 8px; font-size: 0.84rem; line-height: 1.45; margin-bottom: 1rem; border: 1px solid #BFDBFE; background: #EFF6FF; color: #1E40AF; }
+.alert-box.alert-success, .alert-box.success { background: #ECFDF5; border-color: #A7F3D0; color: #065F46; }
+.alert-box.alert-error, .alert-box.error, .alert-box.alert-danger { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
+.alert-box.alert-warning, .alert-box.warning { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
+
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th { background: #F8FAFC; text-align: left; padding: 0.55rem 0.7rem; font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; border-bottom: 1px solid var(--border); }
+.data-table td { padding: 0.55rem 0.7rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.items-table input { width: 100%; }
+
+/* Tombol: .btn (+ varian) dan .admin-btn (tombol lama yang gayanya inline) */
+.btn, .admin-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  font-family: inherit; font-size: 0.84rem; font-weight: 700; line-height: 1.2;
+  padding: 0.55rem 1.05rem; border-radius: 8px; border: 1px solid transparent;
+  cursor: pointer; text-decoration: none; white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.05s ease, box-shadow 0.15s ease;
+}
+.btn:active, .admin-btn:active { transform: translateY(1px); }
+.btn:disabled, .admin-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn { background: #F1F5F9; color: var(--text-main); border-color: var(--border); }
+.btn:hover { background: #E2E8F0; }
+.btn-primary { background: var(--primary); color: #FFF; border-color: var(--primary); }
+.btn-primary:hover { background: var(--primary-light); }
+.btn-secondary { background: #FFF; color: var(--text-main); border-color: var(--border); }
+.btn-secondary:hover { background: #F8FAFC; border-color: #CBD5E1; }
+.btn-outline { background: #FFF; color: var(--primary); border-color: #CBD5E1; }
+.btn-outline:hover { border-color: var(--accent); color: var(--accent-hover); background: var(--accent-light); }
+.btn-danger { background: #DC2626; color: #FFF; border-color: #DC2626; }
+.btn-danger:hover { background: #B91C1C; }
+.btn-success { background: #059669; color: #FFF; border-color: #059669; }
+.btn-success:hover { background: #047857; }
+.btn-sm { padding: 0.35rem 0.7rem; font-size: 0.76rem; }
+
+/* Pilihan kartu (radio besar) — dipakai form yang butuh pilihan jelas */
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
+.choice-card { position: relative; display: flex; gap: 0.5rem; align-items: flex-start; border: 1.5px solid var(--border); border-radius: 10px; padding: 0.6rem 0.7rem; cursor: pointer; background: #FFF; font-size: 0.8rem; line-height: 1.35; }
+.choice-card input { margin-top: 2px; accent-color: var(--primary); }
+.choice-card small { display: block; color: var(--text-muted); font-size: 0.7rem; }
+.choice-card:has(input:checked) { border-color: var(--accent); background: var(--accent-light); }
+
+/* Kotak bantuan "apa yang harus diisi" di atas form */
+.form-guide { display: flex; gap: 0.6rem; align-items: flex-start; background: #F0FDFA; border: 1px solid #99F6E4; color: #134E4A; border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.78rem; line-height: 1.5; margin-bottom: 1rem; }
+.form-guide i { color: #0D9488; margin-top: 3px; }

@@ -178,6 +178,7 @@ console.log("===================================================================
 
 // Inisialisasi Database
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 // Setup Users
 AuthService.setupOwnerAccount("hafiz_owner", "Hafiz Owner", "HafizPass2026!");
@@ -346,7 +347,7 @@ const batchesPart2 = DatabaseHelper.getAllRows("DETAIL_PEMBELIAN", b => b.purcha
 
 assert(
   stockPart2.owned_physical_stock === 10 &&
-  poPart2.receiving_status === "RECEIVED" &&
+  poPart2.receiving_status === "FULLY_RECEIVED" &&
   batchesPart2.length === 2 &&
   (batchesPart2[0].remaining_qty + batchesPart2[1].remaining_qty === 10),
   "2.3 Penerimaan tahap 2 melengkapi total fisik 10 pcs & update status PO ke RECEIVED"

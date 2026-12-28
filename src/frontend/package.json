@@ -4,5 +4,9 @@
   "main": "server.js",
   "engines": {
     "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "pg": "^8.23.1"
   }
 }

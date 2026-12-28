@@ -172,6 +172,7 @@ loadBackendFile('StorefrontService.gs', 'StorefrontService');
 
 // Inisialisasi Database
 initializeCrocsCircleDatabase();
+require('./helpers/dzaki_test_terms.js')(DatabaseHelper); // fixture kesepakatan vendor (bukan default produksi)
 
 // Pastikan periode Oktober OPEN untuk pengujian pembuatan transaksi PO dan pembukaan kas awal
 DatabaseHelper.updateRowByPk("PERIODE_KEUANGAN", "period_id", "PER-2026-10", {
@@ -243,7 +244,7 @@ const invoice1 = InventoryService.createPurchaseInvoice({
 });
 
 assert(invoice1.success === true, "Faktur pembelian dibuat dengan ongkir Rp50.000");
-assert(invoice1.total_purchase === 2050000, "Total faktur = 10 x 200.000 + 50.000 = Rp2.050.000");
+assert(invoice1.total_purchase === 2150000, "Total faktur = 10 x (200.000 + insentif 10.000) + 50.000 = Rp2.150.000 (sama dengan HPP yang dikapitalisasi)");
 
 // Terima bertahap: Tahap 1 terima 6 unit
 const receipt1 = InventoryService.receivePurchaseShipment({
@@ -402,20 +403,20 @@ assert(payPO.settlement_date === "2026-11-12", "settlement_date tercatat 2026-11
 // Alokasi stok untuk PO: 4 unit dialokasikan dari persediaan
 const allocPO = POService.allocateStockForPO(po1.po_id, "OWNED", "admin1");
 assert(allocPO.success === true, "Stok 4 unit berhasil di-booking untuk PO");
-assert(allocPO.allocated_hpp === 4 * 215000, "HPP PO dialokasikan Rp860.000 (4 unit x Rp215.000 unit cost FIFO)");
 
-// Verifikasi Pengakuan Omzet & HPP PO di Bulan November
+// Aturan pengakuan: PO lunas tetapi BELUM diserahkan masih uang muka pelanggan (bukan omzet)
 const novIncomeStatement = FinancialService.calculateMonthlyIncomeStatement(11, 2026);
-assert(novIncomeStatement.revenue_breakdown.po_recognized_omzet === 1400000, "Omzet PO diakui penuh Rp1.400.000 pada bulan November (settlement_date)");
-assert(novIncomeStatement.hpp_breakdown.po_recognized_hpp === 860000, "HPP PO diakui tepat Rp860.000 pada bulan November");
+assert(novIncomeStatement.revenue_breakdown.po_recognized_omzet === 0, "PO lunas yang belum diserahkan belum diakui sebagai omzet");
 
-// Fulfillment PO: Penyerahan barang kepada pelanggan
-const fulfill = POService.fulfillPO(po1.po_id, "OWNED", "admin1");
+// Fulfillment PO: Penyerahan barang kepada pelanggan (12 November, setelah pelunasan)
+const fulfill = POService.fulfillPO(po1.po_id, "OWNED", "admin1", new Date("2026-11-12T15:00:00+07:00"));
 assert(fulfill.fulfillment_status === "DELIVERED", "Fulfillment PO berhasil (DELIVERED)");
+assert(fulfill.allocated_hpp === 4 * 215000, "HPP PO dari FIFO aktual saat penyerahan = Rp860.000 (4 unit x Rp215.000)");
 
-// Verifikasi fulfillment TIDAK menciptakan omzet atau HPP ganda
+// Setelah lunas & diserahkan: omzet dan HPP PO diakui tepat satu kali
 const novIncomeAfterFulfill = FinancialService.calculateMonthlyIncomeStatement(11, 2026);
-assert(novIncomeAfterFulfill.revenue_breakdown.po_recognized_omzet === 1400000, "Omzet PO tetap Rp1.400.000 (tidak ada omzet ganda saat fulfillment)");
+assert(novIncomeAfterFulfill.revenue_breakdown.po_recognized_omzet === 1400000, "Omzet PO diakui Rp1.400.000 pada bulan November (lunas & diserahkan)");
+assert(novIncomeAfterFulfill.hpp_breakdown.po_recognized_hpp === 860000, "HPP PO diakui tepat Rp860.000 pada bulan November");
 assert(novIncomeAfterFulfill.hpp_breakdown.total_hpp === (430000 + 860000), "Total HPP = HPP Retail (430k) + HPP PO (860k) = Rp1.290.000 (HPP tidak dihitung dua kali)");
 
 // -------------------------------------------------------------------------
@@ -470,7 +471,7 @@ const paySupplier1 = InventoryService.recordPurchasePayment({
   created_by: "hafiz"
 });
 assert(paySupplier1.success === true, "Pembayaran DP faktur supplier Rp1.000.000 berhasil");
-assert(paySupplier1.remaining_bill === 1050000, "Sisa tagihan supplier = 2.050.000 - 1.000.000 = Rp1.050.000");
+assert(paySupplier1.remaining_bill === 1150000, "Sisa tagihan supplier = 2.150.000 - 1.000.000 = Rp1.150.000");
 
 // Bayar kewajiban vendor Dzaki via VendorService.executeSettlement: transfer 540.000
 const dzakiSettlement = VendorService.executeSettlement({
@@ -532,6 +533,11 @@ assert(novCashFlowFinal.ending_cash === 25620000, "Saldo kas akhir aktual tetap 
 // SKENARIO 9: Month-End Closing November & Pembagian Keuntungan 4 Pos
 // -------------------------------------------------------------------------
 console.log("\n▶ Skenario 9: Month-End Closing November & Pembagian Keuntungan 4 Pos");
+
+// Tutup buku wajib berurutan: Oktober (dibuka untuk pengujian) ditutup lebih dulu
+const closeOct = ClosingService.closePeriod(10, 2026, ownerToken, "Tutup buku Oktober sebelum November");
+assert(closeOct.success === true, "Tutup buku Oktober 2026 berhasil (urutan periode)");
+assert(DatabaseHelper.getRowByPk("PERIODE_KEUANGAN", "period_id", "PER-2026-10").ending_cash_balance === 25500000, "Saldo akhir kas Oktober terverifikasi tersimpan Rp25.500.000");
 
 // UJI REMEDIASI 1: Hard Guard pada ClosingService.closePeriod()
 // Simulasikan ada PO lunas yang HPP-nya masih PENDING_ALLOCATION

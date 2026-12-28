@@ -228,18 +228,79 @@ const DatabaseHelper = (function() {
   /**
    * Membungkus eksekusi fungsi dalam penguncian transaksi LockService
    */
+  let lockDepth = 0;
   function withLock(timeoutMs, actionFn) {
+    // Reentrant: fungsi yang sudah memegang lock boleh memanggil fungsi lain yang juga memakai withLock
+    // tanpa melepas lock milik pemanggil luar di tengah transaksi.
+    if (lockDepth > 0) {
+      lockDepth++;
+      try { return actionFn(); } finally { lockDepth--; }
+    }
     const lock = LockService.getScriptLock();
     const waitTime = timeoutMs || 30000;
     const success = lock.tryLock(waitTime);
     if (!success) {
       throw new Error("Sistem sedang sibuk memproses transaksi lain. Silakan coba beberapa saat lagi.");
     }
+    lockDepth = 1;
     try {
       return actionFn();
     } finally {
+      lockDepth = 0;
       lock.releaseLock();
     }
+  }
+
+  /**
+   * Suffix acak kuat untuk ID unik (memakai UUID kriptografis bila tersedia).
+   */
+  function randomSuffix(len) {
+    const size = len || 6;
+    if (typeof Utilities !== "undefined" && typeof Utilities.getUuid === "function") {
+      return Utilities.getUuid().replace(/-/g, "").substring(0, size).toUpperCase();
+    }
+    const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let out = "";
+    for (let i = 0; i < size; i++) out += chars.charAt(Math.floor(Math.random() * chars.length));
+    return out;
+  }
+
+  /**
+   * ID unik berformat PREFIX-yyyyMMdd-HHmmss-XXXXXX (aman dari tabrakan dalam detik yang sama).
+   */
+  function newId(prefix, date) {
+    return prefix + "-" + Utilities.formatDate(date || new Date(), "GMT+7", "yyyyMMdd-HHmmss") + "-" + randomSuffix(6);
+  }
+
+  /**
+   * Konversi angka aman: string kosong / NaN / Infinity -> fallback (default 0).
+   */
+  function num(value, fallback) {
+    if (value === "" || value === null || value === undefined) return fallback === undefined ? 0 : fallback;
+    const n = Number(value);
+    return isFinite(n) ? n : (fallback === undefined ? 0 : fallback);
+  }
+
+  /**
+   * Membagi `total` ke beberapa bobot secara proporsional dengan pembulatan rupiah
+   * (metode largest remainder) sehingga jumlah hasil SELALU tepat sama dengan total.
+   */
+  function allocateProportional(total, weights) {
+    const t = Math.round(Number(total) || 0);
+    const w = weights.map(x => Math.max(0, Number(x) || 0));
+    const sumW = w.reduce((a, b) => a + b, 0);
+    if (t === 0 || w.length === 0) return w.map(() => 0);
+    if (sumW <= 0) {
+      const res = w.map(() => 0);
+      res[0] = t;
+      return res;
+    }
+    const raw = w.map(x => t * x / sumW);
+    const base = raw.map(x => Math.floor(x));
+    let rest = t - base.reduce((a, b) => a + b, 0);
+    const order = raw.map((x, i) => ({ i: i, frac: x - Math.floor(x) })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+    for (let k = 0; k < order.length && rest > 0; k++, rest--) base[order[k].i]++;
+    return base;
   }
 
   /**
@@ -248,7 +309,7 @@ const DatabaseHelper = (function() {
   function logActivity(userId, action, moduleName, referenceId, description) {
     try {
       const now = new Date();
-      const logId = "LOG-" + Utilities.formatDate(now, "GMT+7", "yyyyMMdd-HHmmss") + "-" + Math.floor(Math.random() * 1000);
+      const logId = newId("LOG", now);
       insertRow("LOG_AKTIVITAS", {
         log_id: logId,
         user_id: userId || "SYSTEM",
@@ -274,6 +335,10 @@ const DatabaseHelper = (function() {
     updateRowByPk: updateRowByPk,
     deleteRowByPk: deleteRowByPk,
     withLock: withLock,
-    logActivity: logActivity
+    logActivity: logActivity,
+    newId: newId,
+    randomSuffix: randomSuffix,
+    num: num,
+    allocateProportional: allocateProportional
   };
 })();
