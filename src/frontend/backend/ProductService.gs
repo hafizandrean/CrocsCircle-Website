@@ -169,7 +169,7 @@ const ProductService = (function() {
           total_physical: totalPhys,
           total_reserved: totalRes,
           total_available: totalAvail,
-          minimum_stock: Number(stk.minimum_stock) || 2
+          minimum_stock: Number(stk.minimum_stock) || 0
         }
       };
     });
@@ -385,7 +385,7 @@ const ProductService = (function() {
 
       // Update minimum stock di STOK jika disediakan
       if (updates.minimum_stock !== undefined) {
-        InventoryService.updateStockValues(variantId, { minimum_stock: Number(updates.minimum_stock) || 2 });
+        InventoryService.updateStockValues(variantId, { minimum_stock: Math.max(0, Number(updates.minimum_stock) || 0) });
       }
 
       DatabaseHelper.logActivity(updatedBy || "SYSTEM", "UPDATE_VARIANT", "VARIANT", variantId, "Update varian: " + updated.sku);
@@ -432,6 +432,7 @@ const ProductService = (function() {
 
     const categoryMap = {};
     allCategories.forEach(c => { categoryMap[c.category_id] = c.category_name; });
+    const globalMinStock = Math.max(0, Number((DatabaseHelper.getRowByPk("PENGATURAN", "setting_key", "MINIMUM_STOCK_ALERT") || {}).setting_value) || 0);
 
     let list = allVariants.map(v => {
       const prod = allProducts.find(p => p.product_id === v.product_id) || {};
@@ -448,7 +449,7 @@ const ProductService = (function() {
       const totalPhys = ownedPhys + consPhys;
       const totalRes = ownedRes + consRes;
       const totalAvail = ownedAvail + consAvail;
-      const minStock = Number(stk.minimum_stock) || 2;
+      const minStock = Number(stk.minimum_stock) || globalMinStock;
 
       // Status Stok
       let stockStatus = "IN_STOCK";

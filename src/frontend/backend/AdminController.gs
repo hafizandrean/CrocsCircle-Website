@@ -99,6 +99,7 @@ var AdminController = (function() {
       const variantById = {};
       allVariants.forEach(v => { variantById[v.variant_id] = v; });
       const stockSplit = { footwear_owned: 0, footwear_consignment: 0, footwear_reserved: 0, accessory_pcs: 0 };
+      const globalMinStock = Math.max(0, Number((DatabaseHelper.getRowByPk("PENGATURAN", "setting_key", "MINIMUM_STOCK_ALERT") || {}).setting_value) || 0);
 
       allStocks.forEach(stk => {
         const physical = (Number(stk.owned_physical_stock) || 0) + (Number(stk.consignment_physical_stock) || 0);
@@ -112,14 +113,15 @@ var AdminController = (function() {
         }
         const reserved = (Number(stk.owned_reserved_stock) || 0) + (Number(stk.consignment_reserved_stock) || 0);
         const available = Math.max(0, physical - reserved);
-        const minStock = Number(stk.minimum_stock) || 2;
+        // minimal stok per varian; kosong/0 → ambang umum di Pengaturan (MINIMUM_STOCK_ALERT, 0 = tanpa peringatan)
+        const minStock = Number(stk.minimum_stock) || globalMinStock;
 
         totalPhysicalStock += physical;
         totalReservedStock += reserved;
         totalAvailableStock += available;
 
         // Cek peringatan stok menipis
-        if (available <= minStock) {
+        if (minStock > 0 && available <= minStock) {
           const variant = allVariants.find(v => v.variant_id === stk.variant_id) || {};
           const product = allProducts.find(p => p.product_id === variant.product_id) || {};
           lowStockAlerts.push({

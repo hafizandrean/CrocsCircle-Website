@@ -27,6 +27,7 @@ const OVERRIDES = {
   'po:12:22': { no: 84, why: 'PO 8/12 (Mcqueen) Mcqueen Merah (tercatat M7): Mcqueen preorder #61/#62 sudah dipakai PO 15/11 (Mcqueen ×2); satu-satunya Mcqueen yang tersedia saat lunas 15/12 adalah #84 (M4/W6, masuk 13/12, di Stok masih "In Stock")' },
   'po:12:23': { no: 85, why: 'PO 11/12 (Classic Pink) Classic Pink W7 = #85 (preorder, modal kosong di Stok)' },
   'po:12:24': { no: 4, why: 'PO owner NBA M9 = #4 (keluar 20/12, Pre Order)' },
+  'po:12:26': { no: 41, why: 'PO adik Harits: tab Des tertulis Classic Biru, barangnya Classic Navy M7 #41 (paket Facebook, keluar 6/12)' },
   'po:11:20': { no: 19, why: 'PO 6/11 (Bape M10) Bape Hitam M10 = #19 (keluar 08/11 = tanggal lunas)' },
   'po:11:23': { no: 64, why: 'PO 10/11 (Platform) Platform tercatat W8; HPP 180rb = Platform Bone ITC #63/#64 (M5/W7). #64 → bu ii, #63 → PO 15/11 (Platform W7)' },
   'po:11:26': { no: 63, why: 'PO 15/11 (Platform W7) Platform Bone W7 = #63' },
@@ -48,8 +49,8 @@ const OVERRIDES = {
 
 /** Penjualan yang barangnya tidak pernah tercatat di Stok -> dibuat stok tambahan dengan modal dari HPP sheet. */
 const NOT_IN_STOK = {
-  'po:11:21': { vendor: 'DZAKI', why: 'PO 6/11 (Classic Taupe) Classic Taupe M8 (diganti Light Grey/Abu Terang M8, chat 13/11): tidak ada di tab Stok. Dicatat sebagai stok tambahan Dzaki modal 120.000 (HPP di sheet)' },
-  'po:11:22': { vendor: 'DZAKI', why: 'PO 10/11 (Classic Hitam) Classic Hitam M8: tidak ada barang tersisa di tab Stok (#68 dipakai PO 26/11 (Loopy+Classic)). Dicatat sebagai stok tambahan Dzaki modal 120.000' },
+  'po:11:21': { vendor: 'DZAKI', why: 'PO 6/11 (Classic Taupe) Classic Taupe M8 (diganti Light Grey/Abu Terang M8, chat 13/11): tidak ada di tab Stok = \"Classic M8 yang menyusul\" di daftar P4 chat Dzaki. Dicatat sebagai stok tambahan Dzaki modal 120.000 (HPP di sheet)' },
+  'po:11:22': { vendor: 'DZAKI', why: 'PO 10/11 (Classic Hitam) Classic Hitam M8: tidak ada di tab Stok = \"Classic Hitam M8 yang menyusul\" di daftar P4 chat Dzaki (insentif Dzaki 260.000 yang dibayar 23/11 hanya pas bila barang ini barang Dzaki). Modal 120.000' },
   'dzaki:0:1': { vendor: 'JAKI', why: 'BARANG DZAKI 9/11 Snoopy Putih M5: barang titipan Jaki yang tidak masuk tab Stok' },
   'dzaki:0:2': { vendor: 'JAKI', why: 'BARANG DZAKI 9/11 Bape Biru M7: barang titipan Jaki yang tidak masuk tab Stok' },
   'dzaki:0:3': { vendor: 'JAKI', why: 'BARANG DZAKI 9/11 Classic Putih M6: barang titipan Jaki yang tidak masuk tab Stok' },

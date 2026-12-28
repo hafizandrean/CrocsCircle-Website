@@ -183,9 +183,10 @@ async function loadAllFinancialData() {
 
     // 0. Ringkasan bulanan format sheet perusahaan
     try {
+      FIN_STATE.monthlySummary = null;
       const msRes = await fetch(`/api/reports/monthly-summary?month=${m}&year=${y}`, { headers: authHeader });
       const msData = await msRes.json();
-      if (msData.success) renderMonthlySummary(msData);
+      if (msData.success) { FIN_STATE.monthlySummary = msData; renderMonthlySummary(msData); }
     } catch (e) { console.error("Ringkasan bulanan gagal dimuat:", e); }
 
     // 1. Load Income Statement (Laba Rugi) — after preview so profit_distribution is available
@@ -276,13 +277,19 @@ function renderIncomeStatement(report) {
   const profitDist = report.profit_distribution || (FIN_STATE.previewData && FIN_STATE.previewData.profit_distribution) || {};
   const alloc = profitDist.allocations || {};
 
-  document.getElementById("kpiPnlOmzet").innerText = formatRupiah(rev.total_omzet);
-  document.getElementById("kpiPnlHpp").innerText = formatRupiah(hpp.total_hpp);
+  // Kartu = angka yang sama dengan tabel Rincian Laba & sheet: barang titipan dihitung harga jual penuh di omzet,
+  // hak vendornya masuk HPP (yang tersisa ke laba hanya komisi).
+  const consShare = Number(rev.consignment_vendor_share) || 0;
+  const omzetShown = (Number(rev.total_omzet) || 0) + consShare;
+  document.getElementById("kpiPnlOmzet").innerText = formatRupiah(omzetShown);
+  document.getElementById("kpiPnlHpp").innerText = formatRupiah((Number(hpp.total_hpp) || 0) + consShare);
+  { const s = document.getElementById("kpiPnlOmzetSub"); if (s) s.innerText = "Penjualan offline + PO lunas (sama seperti sheet)" + (consShare ? "; termasuk barang titipan " + formatRupiah(rev.consignment_gross_sales || 0) : ""); }
+  { const s = document.getElementById("kpiPnlHppSub"); if (s) s.innerText = "Modal barang saja (ongkir & insentif vendor di arus kas)" + (consShare ? "; termasuk hak vendor titipan " + formatRupiah(consShare) : ""); }
   document.getElementById("kpiPnlGrossProfit").innerText = formatRupiah(report.gross_profit);
   // gross_margin_percentage may not be in report — compute fallback
   const grossMarginPct = report.gross_margin_percentage != null
     ? report.gross_margin_percentage
-    : (rev.total_omzet ? ((report.gross_profit / rev.total_omzet) * 100).toFixed(1) : 0);
+    : (omzetShown ? ((report.gross_profit / omzetShown) * 100).toFixed(1) : 0);
   document.getElementById("kpiPnlGrossMargin").innerText = `Gross Margin: ${grossMarginPct}%`;
   document.getElementById("kpiPnlExpenses").innerText = formatRupiah(exp.operational_expenses);
   document.getElementById("kpiPnlNetProfit").innerText = formatRupiah(report.net_profit);
@@ -291,15 +298,14 @@ function renderIncomeStatement(report) {
   document.getElementById("pnlOwnSales").innerText = formatRupiah(
     rev.own_sales_omzet || rev.net_owned_sales || rev.owned_sales_amount || 0
   );
-  document.getElementById("pnlConsignIncentive").innerText = formatRupiah(
-    rev.consignment_incentive_omzet || rev.net_vendor_incentive || rev.vendor_incentive_amount || 0
-  );
+  document.getElementById("pnlConsignIncentive").innerText = formatRupiah(rev.consignment_gross_sales || 0);
+  { const s = document.getElementById("pnlConsignCommissionNote"); if (s) s.innerText = consShare ? "komisi toko yang jadi laba: " + formatRupiah((Number(rev.consignment_gross_sales) || 0) - consShare) : ""; }
   document.getElementById("pnlPoRecognized").innerText = formatRupiah(rev.po_recognized_omzet || 0);
   const setIf = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = formatRupiah(val || 0); };
   setIf("pnlOtherIncome", rev.other_income);
   setIf("pnlSalesDiscounts", rev.sales_discounts);
   setIf("pnlInventoryAdj", hpp.inventory_adjustment);
-  document.getElementById("pnlTotalOmzet").innerText = formatRupiah(rev.total_omzet || 0);
+  document.getElementById("pnlTotalOmzet").innerText = formatRupiah(omzetShown);
 
   // HPP details — use actual API field names
   document.getElementById("pnlSalesHpp").innerText = formatRupiah(
@@ -309,7 +315,8 @@ function renderIncomeStatement(report) {
   document.getElementById("pnlHppReturns").innerText = formatRupiah(
     hpp.hpp_returns || hpp.hpp_reversal_returns || 0
   );
-  document.getElementById("pnlTotalHpp").innerText = formatRupiah(hpp.total_hpp || 0);
+  setIf("pnlConsignVendorShare", consShare);
+  document.getElementById("pnlTotalHpp").innerText = formatRupiah((Number(hpp.total_hpp) || 0) + consShare);
 
   // Operating Expenses
   const expListEl = document.getElementById("pnlExpensesList");
@@ -326,13 +333,16 @@ function renderIncomeStatement(report) {
   document.getElementById("pnlTotalExpenses").innerText = formatRupiah(exp.operational_expenses || 0);
 
   // Profit Allocation Preview (from closing preview data)
-  document.getElementById("pnlAllocOwner1").innerText = formatRupiah(alloc.owner1_amount || 0);
-  document.getElementById("pnlAllocOwner2").innerText = formatRupiah(alloc.owner2_amount || 0);
-  document.getElementById("pnlAllocEmergency").innerText = formatRupiah(alloc.emergency_amount || 0);
-  document.getElementById("pnlAllocRetained").innerText = formatRupiah(alloc.retained_amount || 0);
-  document.getElementById("pnlAllocTotal").innerText = formatRupiah(
-    (alloc.owner1_amount || 0) + (alloc.owner2_amount || 0) + (alloc.emergency_amount || 0) + (alloc.retained_amount || 0)
-  );
+  // Pakai angka yang sama dengan tabel Ringkasan Keuangan (bulan tutup buku = nominal resmi, bukan hitung ulang).
+  const ms = FIN_STATE.monthlySummary;
+  const a = ms ? { o1: ms.owner1.amount, o2: ms.owner2.amount, em: ms.emergency.amount, re: ms.retained }
+    : { o1: alloc.owner1_amount || 0, o2: alloc.owner2_amount || 0, em: alloc.emergency_amount || 0, re: alloc.retained_amount || 0 };
+  { const t = document.getElementById("pnlAllocTitle"); if (t) t.innerText = ms && ms.is_closed ? "Pembagian Keuntungan 4 Pos (resmi, sudah tutup buku)" : "Perkiraan Pembagian Keuntungan 4 Pos"; }
+  document.getElementById("pnlAllocOwner1").innerText = formatRupiah(a.o1);
+  document.getElementById("pnlAllocOwner2").innerText = formatRupiah(a.o2);
+  document.getElementById("pnlAllocEmergency").innerText = formatRupiah(a.em);
+  document.getElementById("pnlAllocRetained").innerText = formatRupiah(a.re);
+  document.getElementById("pnlAllocTotal").innerText = formatRupiah(a.o1 + a.o2 + a.em + a.re);
 }
 
 function renderCashFlowStatement(cashFlow) {
@@ -438,19 +448,104 @@ function renderFundBalances(funds) {
   document.getElementById("fundRetained").innerText = formatRupiah(funds.retained ? funds.retained.current_balance : 0);
 }
 
-function renderVendorReconciliation(vndData) {
-  const payables = vndData.payables || {};
-  const history = vndData.settlement_history || [];
-  const vendors = vndData.vendors || [];
-  const soldItems = vndData.sold_items || [];
+// Vendor yang punya urusan selain beli putus biasa: titip jual (komisi) dan/atau insentif penjualan.
+function vendorHasConsignment(v) {
+  return (v.sold_items || []).length > 0 || (v.active_claims || []).length > 0 ||
+    (v.settlement_history || []).length > 0 || Number(v.consignment_stock_units) > 0;
+}
+function vendorHasIncentive(v) {
+  const i = v.incentive || {};
+  return (i.bills || []).length > 0 || Number(i.total) > 0 || !!i.schedule_text;
+}
+function vendorDisplayName(v) {
+  return v && v.vendor ? (v.vendor.vendor_name || v.vendor.vendor_id) : "";
+}
 
-  // Judul: hanya vendor yang benar-benar punya barang titipan terjual / potongan
-  const titleEl = document.getElementById("vndPartnerTitle");
-  const consignVendors = vendors.filter(v => (v.sold_items || []).length > 0 || (v.active_claims || []).length > 0 || (v.settlement_history || []).length > 0);
-  if (titleEl) {
-    const vNames = consignVendors.map(v => (v.vendor ? (v.vendor.vendor_name || v.vendor.vendor_id) : '')).filter(Boolean).join(', ');
-    titleEl.innerHTML = `<i class="fa-solid fa-handshake" style="color: var(--primary);"></i> Buku Titip Jual${vNames ? ': ' + vNames : ''}`;
+window.selectVendorSection = function (vendorId) {
+  FIN_STATE.selectedVendorId = vendorId;
+  ["filterSoldSearch"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+  ["filterSoldStatus", "filterSoldNego"].forEach(id => { const el = document.getElementById(id); if (el) el.value = "ALL"; });
+  renderVendorReconciliation({ vendors: FIN_STATE.vendorsList || [] });
+};
+
+function renderVendorIncentive(v) {
+  const card = document.getElementById("vndIncentiveCard");
+  if (!card) return;
+  if (!vendorHasIncentive(v)) { card.style.display = "none"; card.innerHTML = ""; return; }
+  const i = v.incentive || {};
+  const name = msEsc(vendorDisplayName(v));
+  const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  const monthOf = b => { const m = String(b.bill_id || "").match(/(\d{4})(\d{2})$/); return m ? MONTHS[Number(m[2]) - 1] + " " + m[1] : (b.month || "-"); };
+  const statusPill = b => b.outstanding <= 0 ? '<span class="badge badge-success">Lunas</span>'
+    : b.paid > 0 ? '<span class="badge badge-warning">Kurang ' + formatRupiah(b.outstanding) + '</span>'
+    : '<span class="badge badge-danger">Belum dibayar</span>';
+  const box = (label, val, sub, color, bg) => `<div style="background:${bg}; padding: 1rem; border-radius: 8px; border: 1px solid var(--border); border-left: 4px solid ${color};">
+      <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">${label}</span>
+      <div style="font-size: 1.35rem; font-weight: 800; color: ${color}; margin-top: 0.25rem;">${val}</div>
+      <span style="font-size: 0.72rem; color: var(--text-muted);">${sub}</span></div>`;
+  card.style.display = "";
+  card.innerHTML = `
+    <h3 style="margin: 0; font-size: 1.1rem;"><i class="fa-solid fa-hand-holding-dollar" style="color: var(--primary);"></i> Insentif penjualan untuk ${name} (barang beli putus)</h3>
+    <p style="font-size: 0.82rem; color: var(--text-muted); margin: 0.25rem 0 1rem; max-width: 780px;">
+      Barang yang <strong>kita beli putus</strong> dari ${name} lalu terjual: toko membayar insentif per pasang ke ${name}.
+      Kesepakatan: <strong>${msEsc(i.schedule_text || "-")}</strong>.
+      Tidak mengurangi laba bulanan (seperti sheet); dibayar lewat menu <a href="purchases.html">Pembelian Stok</a> (tagihan INS-…).
+    </p>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+      ${box("Total insentif", formatRupiah(i.total || 0), (i.units || 0) + " pasang terjual", "#334155", "#F8FAFC")}
+      ${box("Sudah dibayar", formatRupiah(i.paid || 0), "dari rekening perusahaan", "#047857", "#ECFDF5")}
+      ${box("Sisa utang insentif", formatRupiah(i.outstanding || 0), "belum dibayar ke " + name, "#B45309", "#FFFBEB")}
+    </div>
+    <div style="margin-top: 1.25rem; overflow-x: auto;">
+      <table class="admin-table">
+        <thead><tr><th>Bulan terjual</th><th>No. tagihan</th><th style="text-align:center;">Pasang</th><th style="text-align:right;">Insentif</th><th style="text-align:right;">Dibayar</th><th style="text-align:center;">Status</th></tr></thead>
+        <tbody>${(i.bills || []).map(b => `<tr>
+          <td><strong>${monthOf(b)}</strong></td>
+          <td style="font-family: monospace; font-size: 0.8rem;">${msEsc(b.bill_id)}</td>
+          <td style="text-align:center;">${b.units}</td>
+          <td style="text-align:right;">${formatRupiah(b.total)}</td>
+          <td style="text-align:right;">${formatRupiah(b.paid)}</td>
+          <td style="text-align:center;">${statusPill(b)}</td></tr>`).join("") ||
+          '<tr><td colspan="6" style="text-align:center; color: var(--text-muted); padding: 1.25rem;">Belum ada barang beli putus vendor ini yang terjual.</td></tr>'}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function renderVendorReconciliation(vndData) {
+  const allVendors = vndData.vendors || [];
+  FIN_STATE.vendorsList = allVendors;
+  const special = allVendors.filter(v => vendorHasConsignment(v) || vendorHasIncentive(v));
+  const ids = special.map(v => v.vendor && v.vendor.vendor_id);
+  if (!ids.includes(FIN_STATE.selectedVendorId)) FIN_STATE.selectedVendorId = ids[0] || null;
+  const selected = special.find(v => v.vendor && v.vendor.vendor_id === FIN_STATE.selectedVendorId) || null;
+
+  const pills = document.getElementById("vndVendorPills");
+  if (pills) {
+    pills.innerHTML = special.length ? special.map(v => {
+      const id = v.vendor.vendor_id, on = id === FIN_STATE.selectedVendorId;
+      return `<button class="btn ${on ? "btn-primary" : "btn-outline"}" style="padding: 0.45rem 0.9rem; font-size: 0.85rem;" onclick="selectVendorSection('${msEsc(id)}')">${msEsc(vendorDisplayName(v))}</button>`;
+    }).join("") : '<span style="color: var(--text-muted); font-size: 0.85rem;">Belum ada vendor dengan titip jual atau insentif penjualan. Vendor beli putus biasa cukup dilihat di menu Pembelian Stok.</span>';
   }
+  const wrap = document.getElementById("vndConsignmentWrap");
+  const header = document.getElementById("vndVendorHeader");
+  renderVendorIncentive(selected || {});
+  if (!selected) {
+    if (wrap) wrap.style.display = "none";
+    if (header) header.innerHTML = "";
+    FIN_STATE.soldConsignmentItems = [];
+    return;
+  }
+  const hasCons = vendorHasConsignment(selected);
+  if (wrap) wrap.style.display = hasCons ? "" : "none";
+
+  const history = selected.settlement_history || [];
+  const vendors = [selected];
+  const soldItems = selected.sold_items || [];
+  FIN_STATE.soldConsignmentItems = soldItems;
+
+  const titleEl = document.getElementById("vndPartnerTitle");
+  if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-handshake" style="color: var(--primary);"></i> Buku Titip Jual ${msEsc(vendorDisplayName(selected))} (komisi toko)`;
 
   // Buku titip jual (terpisah dari saldo rekening perusahaan)
   const n = v => Number(v) || 0;
@@ -468,6 +563,30 @@ function renderVendorReconciliation(vndData) {
   const otherClaims = claims.filter(c => !isCommClaim(c)).reduce((s, c) => s + n(c.remaining_claim), 0);
   const netDue = unpaidVendor - commClaims - otherClaims;
   const units = soldItems.reduce((s, it) => s + n(it.quantity), 0);
+
+  // Posisi akhir dengan vendor ini: gabungan insentif (toko → vendor) dan titip jual.
+  if (header) {
+    const inc = selected.incentive || {};
+    const tags = [];
+    if (vendorHasIncentive(selected)) tags.push("Beli putus + insentif per pasang");
+    if (hasCons) tags.push("Titip jual (toko dapat komisi)");
+    const lines = [];
+    if (vendorHasIncentive(selected)) lines.push(["Sisa utang insentif ke vendor", n(inc.outstanding)]);
+    if (hasCons) lines.push([netDue >= 0 ? "Sisa hak titipan yang perlu ditransfer" : "Vendor masih harus bayar ke toko (titip jual)", netDue >= 0 ? netDue : netDue]);
+    const totalOwed = lines.reduce((s, l) => s + l[1], 0);
+    header.innerHTML = `
+      <div style="display:flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; align-items: flex-start;">
+        <div>
+          <div style="font-size: 1.2rem; font-weight: 800;">${msEsc(vendorDisplayName(selected))}</div>
+          <div style="display:flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.35rem;">${tags.map(t => `<span class="badge badge-info">${t}</span>`).join("")}
+            ${hasCons ? `<span class="badge" style="background:#F1F5F9; color:#475569;">Barang titipan masih di toko: ${n(selected.consignment_stock_units)} pasang</span>` : ""}</div>
+        </div>
+        <div style="min-width: 300px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 0.86rem;">
+          ${lines.map(l => `<div style="display:flex; justify-content: space-between; gap: 1rem; padding: 0.45rem 0.8rem; border-bottom: 1px solid var(--border);"><span>${l[0]}</span><strong>${formatRupiah(l[1])}</strong></div>`).join("")}
+          ${lines.length > 1 ? `<div style="display:flex; justify-content: space-between; gap: 1rem; padding: 0.55rem 0.8rem; background: #FFFBEB; font-weight: 800; color: ${totalOwed >= 0 ? "#B45309" : "#DC2626"};"><span>${totalOwed >= 0 ? "Total yang masih harus dibayar ke vendor" : "Total vendor masih harus bayar ke toko"}</span><span>${formatRupiah(Math.abs(totalOwed))}</span></div>` : ""}
+        </div>
+      </div>`;
+  }
 
   document.getElementById("vndTotalSales").innerText = formatRupiah(totalSales);
   document.getElementById("vndTotalSalesSub").innerText = units + " pasang terjual";
@@ -868,10 +987,12 @@ window.openSettlementModal = async function() {
     if (data.success && data.vendors && data.vendors.length > 0) {
       const sel = document.getElementById("settlementVendorSelect");
       // API returns [{ vendor: {...}, consignment_summary: {...}, ... }]
-      sel.innerHTML = data.vendors.map(v => {
+      const consign = data.vendors.filter(vendorHasConsignment);
+      sel.innerHTML = (consign.length ? consign : data.vendors).map(v => {
         const vInfo = v.vendor || v;
-        return `<option value="${vInfo.vendor_id}">${vInfo.vendor_name || vInfo.vendor_id} — Konsinyasi</option>`;
+        return `<option value="${vInfo.vendor_id}">${vInfo.vendor_name || vInfo.vendor_id} — Titip jual</option>`;
       }).join('');
+      if (FIN_STATE.selectedVendorId && consign.some(v => v.vendor.vendor_id === FIN_STATE.selectedVendorId)) sel.value = FIN_STATE.selectedVendorId;
     }
   } catch (e) {
     // Keep existing static option as fallback
@@ -1176,23 +1297,29 @@ function renderMonthlySummary(d) {
   if (d.omzet_offline_consignment) {
     html += sub("barang milik sendiri", d.omzet_offline_owned);
     html += sub("barang titipan dijual toko (harga jual)", d.omzet_offline_consignment);
+    if (d.hpp_consignment_vendor_share) html += sub("↳ komisi toko dari barang titipan (yang jadi laba)", d.omzet_offline_consignment - d.hpp_consignment_vendor_share);
   }
   html += row(d.po_recognition === "SETTLEMENT" ? "Total Omzet PO Lunas" : "Total Omzet PO (lunas & diserahkan)", d.omzet_po);
   if (d.other_income) html += row("Pendapatan lain", d.other_income);
   html += row("TOTAL OMZET", d.total_omzet, "ms-strong");
   html += row("Total HPP Produk Terjual", d.total_hpp);
-  if (d.hpp_consignment_vendor_share) html += sub("termasuk hak vendor barang titipan", d.hpp_consignment_vendor_share);
+  if (d.hpp_consignment_vendor_share) html += sub("termasuk hak vendor barang titipan (disetor ke vendor, bukan laba)", d.hpp_consignment_vendor_share);
   if (d.po_estimated_hpp) html += sub(`termasuk perkiraan modal ${d.po_estimated_hpp_count} PO yang barangnya belum diserahkan`, d.po_estimated_hpp);
-  if (d.po_hpp_true_up) html += sub("koreksi HPP PO bulan lalu (modal sebenarnya − perkiraan)", d.po_hpp_true_up);
+  if (d.po_hpp_true_up) html += sub("koreksi modal PO yang lunas bulan lalu, barangnya baru datang (modal asli − perkiraan)", d.po_hpp_true_up);
   html += row("Laba Kotor", d.gross_profit);
   html += row("Total Pengeluaran Operasional", d.operational_expenses);
   html += row("LABA BERSIH", d.net_profit, "ms-strong");
   if (d.loss_carryforward_applied) html += row("Dipakai menutup rugi sebelumnya", d.loss_carryforward_applied);
-  html += row(`Gaji ${msEsc(d.owner1.name)} (${p1}%)`, d.owner1.amount, "", msPill(d.owner1.payment.status));
-  html += row(`Gaji ${msEsc(d.owner2.name)} (${p2}%)`, d.owner2.amount, "", msPill(d.owner2.payment.status));
+  // Bulan yang sudah tutup buku memakai nominal saat tutup buku (mis. dari sheet). Koreksi laba sesudahnya masuk Laba ditahan,
+  // sehingga persentase hitungan ulang bisa jadi 19,84% — tampilkan persentase kesepakatan, bukan angka pecahan itu.
+  const fixedClose = d.is_closed && [p1, p2].some(p => Math.abs(Number(p) - Math.round(Number(p))) > 0.001);
+  const pLabel = p => fixedClose ? Math.round(Number(p)) + "% laba saat tutup buku" : p + "%";
+  html += row(`Gaji ${msEsc(d.owner1.name)} (${pLabel(p1)})`, d.owner1.amount, "", msPill(d.owner1.payment.status));
+  html += row(`Gaji ${msEsc(d.owner2.name)} (${pLabel(p2)})`, d.owner2.amount, "", msPill(d.owner2.payment.status));
   html += row("SISA KEUNTUNGAN", d.remaining_profit, "ms-strong");
-  html += row(`Dana Darurat (${emOfRemain}% dari sisa)`, d.emergency.amount, "", msPill(d.emergency.status));
+  html += row(`Dana Darurat (${fixedClose ? Math.round(emOfRemain) + "% dari sisa saat tutup buku" : emOfRemain + "% dari sisa"})`, d.emergency.amount, "", msPill(d.emergency.status));
   html += row("Laba ditahan (modal usaha)", d.retained);
+  if (fixedClose) html += `<tr class="ms-sub"><td colspan="3">Gaji &amp; dana darurat memakai angka saat tutup buku. Koreksi laba sesudahnya masuk ke Laba ditahan; gaji tidak berubah.</td></tr>`;
   document.getElementById("msTableBody").innerHTML = html;
 
   // Bagan: total omzet = HPP + biaya operasional + pembagian laba (bila laba > 0)

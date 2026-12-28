@@ -19,7 +19,7 @@ Program sekarang mengikuti susunan sheet: **Laba Rugi bulanan** (penjualan bulan
 | Laba bersih Nov | 5.265.569 | 5.316.948 (HPP sheet salah ketik / modal asli) |
 | Laba bersih Des (berjalan) | 2.861.200 | 2.540.304 (PO kerabat owner masuk + salah ketik HPP − transport 20.000 − titipan Jaki pakai komisi 10.000/pasang, bukan selisih modal: −290.000) |
 | Uang di rekening 28 Des | saldo buku 4.631.056 / sheet "rekening" 4.371.056 | **4.578.318 = bank** (kantong utama 4.375.757 + kantong Dana Darurat 202.561), selisih **Rp0** |
-| Stok sepatu tersisa (pasang) | 34 "In Stock" | 34 (30 milik sendiri + 4 titipan Jaki) = 34 + #3 & #40 (Sold Out tanpa penjelasan) − 1 Mcqueen untuk PO 8/12 − #66 (baris dobel ITC) |
+| Stok sepatu tersisa (pasang) | 34 "In Stock" | 32 (28 milik sendiri + 4 titipan Jaki) = 34 − 1 Mcqueen untuk PO 8/12 − #66 (baris dobel ITC); #3 & #40 dihapus sebagai kerugian stok (bagian 5) |
 | Hutang ke supplier | tidak dicatat | **3.935.000 — hanya Dzaki** = faktur 3.155.000 (termasuk P4 + DZ-X 1.290.000 yang belum dibayar dan sisa insentif per pasang terjual 100.000) + hak Jaki atas 2 titipan yang dijual toko 780.000 (harga laku − komisi toko 10.000/pasang) (vendor lain lunas, konfirmasi owner 28/12); rincian bagian 2c |
 | Cek FIFO per vendor | — | **semua cocok**: tiap penjualan/PO memakai batch faktur vendor baris Stok-nya |
 | Gbits (pcs) | 300 dibeli | 177 pcs tersisa menurut catatan (300 − 123 terjual) — **perlu hitung fisik** |
@@ -195,23 +195,31 @@ Tidak ada transfer untuk P4 Dzaki 1.290.000 maupun hak Jaki 780.000 → keduanya
 **Gaji & tutup buku** (aturan owner 28/12: tiap bulan tutup buku, yang dibagi saat itu final): Oktober dan November ditutup dengan nominal
 yang dibagi di sheet: Okt Hafiz 21.000 / Harits 21.000 / dana darurat 6.300; Nov 1.053.114 / 1.053.114 / 315.934, semuanya sudah diambil / disetor.
 Koreksi laba sesudah tutup buku (Okt +75, Nov +51.379) masuk **Laba Ditahan**, tidak jadi sisa gaji. Saldo pos: Hafiz 0, Harits 0,
-Laba Ditahan 2.941.561; Dana Darurat 202.561 (= kantong, sesudah dipakai 120.000 untuk Averocs + bunga); Harits −422.857 (lihat di atas).
+Laba Ditahan 2.628.704 (sesudah kerugian stok #3 & #40); Dana Darurat 202.561 (= kantong, sesudah dipakai 120.000 untuk Averocs + bunga); Harits −100.000 (NBA + Navy sudah ditransfer balik 28/12).
 Desember belum tutup buku: gaji Hafiz 581.490 / Harits 581.489, dana darurat 174.447 masih perkiraan.
 Fitur: tutup buku bisa memakai nominal tetap (`fixed_amounts`), sisanya otomatis ke Laba Ditahan.
 
-## 5. Hal yang perlu dikonfirmasi owner
+## 5. Keputusan akhir (owner 28/12: "dikira-kirakan, clearkan seluruhnya")
 
-1. **Hutang ke Dzaki 3.935.000** — lihat bagian 2c: P4 + DZ-X 1.290.000 belum dibayar (chat 8/12 menganggap sudah — cocokkan dengan Dzaki), Loopy kedua P3 210.000, insentif sisa 100.000 (chat 8/12 menyebut 380 — cocokkan dengan Dzaki: "komisi 10k mulai jualan 9/15 November, kan?"), dan setor hak Jaki 780.000.
-2. **Stok #66 Classic Hitam M7 (ITC)**: menurut chat ITC hanya 1 pasang dibeli → dianggap baris dobel. Cek fisik; kalau barangnya ada, catat lewat stok opname.
-3. **Modal #1 Mcqueen M8** (dipakai 220.000) (chat IDN: #84 Mcqueen M4 190.000 — sudah dikoreksi).
-4. **PO #17 BND** 400.000 (chat 18/12; cicilan yang sudah masuk?) dan **#41 Navy** 82.857 (harga modal, sama seperti NBA Harits 240.000 = modal).
-5. **Kesepakatan Jaki** (owner 28/12): titip jual = komisi 10.000/pasang untuk barang yang dijual toko; penjualan yang uangnya diterima Jaki juga kena komisi 10.000 (80.000), dipotong dari setoran. Sisa transfer ke Jaki untuk titipan = 780.000 − 80.000 = **700.000**. Semua terlihat di Laporan Keuangan → Vendor & Titip Jual (buku terpisah, bukan saldo rekening). Ubah per batch di Produk → Batch titipan bila sudah sepakat.
-6. 2 barang "Sold Out" tanpa penjualan & tanpa penjelasan (#3 Yoda M8, #40 Classic Hitam M6): cek fisik — kalau terjual, catat di Kasir.
-7. PO kerabat owner (NBA 240.000, Navy 82.857) dan sisa PO 8/12 100.000 dianggap **dipegang Harits** dan dipotong dari bagian laba Harits — kalau sebagian dipegang Hafiz, ubah pos owner-nya. Utang tunai owner 100.000 (24/12) dianggap sama dengan sisa PO 8/12 ini.
-8. Tanggal serah 4 PO November (dipakai 6/12) — atau ubah aturan PO ke "saat lunas" di Pengaturan.
-9. Selisih kecil kantong utama sudah dilebur jadi "Lainnya" (bagian 4). Kalau transfer GoPay 110.000 ternyata belanja Gbits, ubah jadi faktur pembelian Gbits.
-10. **Hitung fisik**: sepatu 34 pasang (30 milik + 4 titipan Jaki) dan Gbits 177 pcs. Dashboard dulu menjumlah keduanya jadi "211 Pcs" — angka itu bukan jumlah sepatu. Kalau hasil hitung beda, catat lewat stok opname.
-11. **Prospek CRM** Batch 2–4 (November) yang belum bayar: tandai "Tidak jadi" di halaman Pre-Order bila sudah tidak aktif.
+Semua hal yang sebelumnya "perlu dikonfirmasi" diputuskan memakai bukti yang paling kuat (chat vendor, transfer bank, tab Stok):
+
+| Hal | Keputusan | Bukti |
+|---|---|---|
+| P4 Dzaki + DZ-X 1.290.000 | **belum dibayar → hutang** | tidak ada uang keluar di rekening maupun dari owner; barang diterima & sudah terjual |
+| DZ-X (2 Classic M8 PO 6/11 & 10/11) | **barang Dzaki** ("Classic Hitam M8 & Classic M8 yang menyusul" di daftar P4) | insentif 260.000 yang dibayar 23/11 hanya pas bila keduanya barang Dzaki |
+| DZ-03 Loopy kedua 210.000 | **hutang** | 2 Loopy diterima (#21, #22); Dzaki salah jumlah (900 seharusnya 1.110) |
+| DZ-04…DZ-07, insentif 100.000 | **hutang** | chat 8/12 & 26/12 (Dzaki setuju) dan aturan insentif per pasang terjual |
+| #1 Mcqueen M8 | **modal 220.000** | daftar harga Dzaki 19/10 + transfer 1.825.000 hanya cocok dengan 220.000 |
+| #66 Classic Hitam M7 ITC kedua | **baris dobel, tidak ada** | chat ITC & transfer 1.525.000 hanya untuk 1 pasang |
+| #84 Mcqueen M4 | **dipakai PO 8/12** | dibeli di IDN 11/12, 3 hari setelah PO, satu-satunya Mcqueen di faktur itu |
+| #3 Yoda Pink M8, #40 Classic Hitam M6 (FB) | **sudah keluar tanpa uang → kerugian stok** (230.000 + 82.857) | tab Stok "Sold Out", tidak ada penjualan, rekening cocok tanpa uangnya. Dicatat November (tanggal keluar / tanggal masuk) → November sudah tutup buku, jadi **mengurangi Laba Ditahan**, gaji tidak berubah. Kalau ternyata ketemu/terjual: stok opname +1 atau catat penjualannya |
+| PO BND teman Harits 400.000 | **piutang, belum ada cicilan** | tidak ada di mutasi s.d. 28/12 |
+| NBA 240.000 + Navy 82.857 | **sudah ditransfer Harits 28/12 (322.857)** | owner 28/12; kantong utama sekarang seharusnya 4.698.614 |
+| Sisa PO 8/12 (Mcqueen) 100.000 | **dipegang Harits** → pos Harits −100.000 | dipotong dari gaji Harits Desember saat tutup buku (atau ditransfer) |
+
+Hasil akhir: stok sepatu **28 milik sendiri + 4 titipan = 32**, Gbits 177; hutang Dzaki 3.155.000 + hak titipan Jaki 780.000 (− komisi 80.000);
+Harits −100.000; Laba Ditahan **2.628.704** (2.941.561 − kerugian stok 312.857); laba Desember tetap 2.540.304; selisih bank Rp0.
+Harga ukuran anak = dewasa − 30.000; minimal stok 0 (tanpa peringatan stok menipis).
 
 ## 6. Cara menjalankan
 

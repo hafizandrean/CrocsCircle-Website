@@ -368,7 +368,7 @@ function seedDefaultSettings() {
       { setting_key: "EMERGENCY_PERCENTAGE", setting_value: "10", description: "Persentase Alokasi Laba Bersih Dana Darurat (%)", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "RETAINED_PERCENTAGE", setting_value: "50", description: "Persentase Alokasi Laba Bersih Keuntungan Ditahan (%)", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "HPP_VALUATION_METHOD", setting_value: "FIFO", description: "Metode Penentuan HPP Multi-Batch (FIFO)", updated_by: "SYSTEM", updated_at: now },
-      { setting_key: "MINIMUM_STOCK_ALERT", setting_value: "2", description: "Ambang batas stok minimum untuk peringatan", updated_by: "SYSTEM", updated_at: now },
+      { setting_key: "MINIMUM_STOCK_ALERT", setting_value: "0", description: "Ambang batas stok minimum untuk peringatan (0 = tanpa peringatan)", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "CURRENCY_SYMBOL", setting_value: "Rp", description: "Simbol Mata Uang", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "LOSS_CARRYFORWARD", setting_value: "TRUE", description: "Rugi periode sebelumnya ditutup dulu sebelum laba dibagikan (TRUE/FALSE)", updated_by: "SYSTEM", updated_at: now },
       { setting_key: "PO_REVENUE_RECOGNITION", setting_value: "DELIVERY", description: "Pengakuan omzet PO: DELIVERY (lunas & diserahkan, standar akuntansi) atau SETTLEMENT (saat lunas)", updated_by: "SYSTEM", updated_at: now }

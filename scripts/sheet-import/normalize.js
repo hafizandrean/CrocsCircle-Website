@@ -50,7 +50,7 @@ function build() {
   const DUP_STOK = { 66: true };
   const stok = d.stok.filter(s => !DUP_STOK[s.no]).map(s => Object.assign({}, s));
   fix('Stok', '#66 Classic Hitam M7 (ITC, In Stock)', 'Di Stok ada 2 Classic Hitam M7 ITC (#53, #66), padahal chat vendor ITC 20/11 hanya 1 pasang (8 pasang = Rp1.480.000 + ongkir 45.000 = yang dibayar)',
-    'Dianggap baris dobel dan tidak diimpor (stok berkurang 1). PERLU CEK FISIK: kalau barangnya memang ada, catat sebagai penyesuaian stok opname');
+    'Diputuskan baris dobel (chat ITC + transfer 1.525.000 hanya cocok untuk 1 pasang) → tidak diimpor. Bila suatu saat barangnya ditemukan, catat lewat stok opname');
   const byNo = {}; stok.forEach(s => { byNo[s.no] = s; });
   stok.forEach(s => {
     if (s.tgl_masuk.iso && s.tgl_masuk.iso < '2026-01-01') {
@@ -82,7 +82,7 @@ function build() {
     'Chat Dzaki 9/11 merinci P3: bape hitam M10 240, batman hitam M8 230, loopy W6 210, mcqueen M6 220 → Bape 240.000, Batman 230.000');
   byNo[1].modal = 220000;
   fix('Stok', '#1 Mcqueen Merah M8 (Dzaki)', 'Modal Rp210.000, padahal daftar harga Dzaki di chat 19/10 (mcqueen merah 220), HPP tab Desember (220.000) dan Mcqueen Dzaki lain (#23, #24) semuanya Rp220.000',
-    'Dipakai Rp220.000 (PERLU DIKONFIRMASI)');
+    'Dipakai Rp220.000 (diputuskan: daftar harga Dzaki 19/10 dan transfer 1.825.000 hanya cocok dengan 220.000)');
   // modal yang kosong (harga dari chat owner 20/12)
   byNo[84].modal = 190000;
   fix('Stok', '#84 Mcqueen Merah M4 (IDN)', 'Modal Rp185.000', 'Dipakai Rp190.000 (chat vendor IDN 11/12: Bape M9 210 + Mcqueen M4 190 + BND J2 185 + Bape biru M7 210 + Classic Pink W7 130 = Rp925.000 = yang dibayar; sama dengan HPP tab Desember 190.000)');
@@ -94,7 +94,7 @@ function build() {
   [38, 39, 40, 41, 42, 43, 44].forEach((no, i) => { byNo[no].modal = i === 0 ? 82858 : 82857; });
   fix('Stok', '#38–#44 (Facebook)', 'Modal 82.857 × 7 = Rp579.999, dibayar Rp580.000', 'Selisih pembulatan Rp1 dimasukkan ke #38 agar total = yang dibayar');
   fix('Stok', '#83 Bape Hitam M9', 'Tanggal masuk 13/12 tetapi keluar (terjual) 6/12', 'Barang dianggap sudah diterima 6/12 (penerimaan sebagian faktur PIDN4)');
-  fix('Stok', '#84 Mcqueen Merah M4', 'Masih "In Stock" padahal PO 8/12 (Mcqueen) (lunas 15/12) butuh Mcqueen dan semua Mcqueen preorder lain sudah terpakai', 'Dipakai untuk PO 8/12 (Mcqueen) (PERLU DIKONFIRMASI)');
+  fix('Stok', '#84 Mcqueen Merah M4', 'Masih "In Stock" padahal PO 8/12 (Mcqueen) (lunas 15/12) butuh Mcqueen dan semua Mcqueen preorder lain sudah terpakai', 'Dipakai untuk PO 8/12 (Mcqueen) — diputuskan: Mcqueen M4 dibeli di IDN 11/12, 3 hari setelah PO 8/12, satu-satunya Mcqueen di faktur itu (dibeli untuk PO tersebut)');
   stok.filter(s => s.tgl_keluar_raw === 'preorder').forEach(s => { s._preorder = true; });
   fix('Stok', stok.filter(s => s._preorder).map(s => '#' + s.no).join(', '), 'Tanggal keluar diisi "preorder" (bukan tanggal)', 'Tanggal keluar diambil dari tanggal penyerahan PO');
 
@@ -108,7 +108,10 @@ function build() {
   const CHAT_OUT = { 17: true, 41: true };
   const soldNoSale = stok.filter(s => s.status === 'Sold Out' && !m.used[s.no] && !CHAT_OUT[s.no]);
   soldNoSale.forEach(s => fix('Stok', '#' + s.no + ' ' + s.nama + ' ' + s.warna + ' ' + s.size, 'Status "Sold Out" (keluar ' + s.tgl_keluar_raw + ') tetapi tidak ada penjualannya di tab bulanan / Pemasukan / PO',
-    'Dibiarkan sebagai STOK TERSEDIA di program — PERLU DICEK FISIK: kalau sudah terjual, catat penjualannya lewat Kasir'));
+    'Diputuskan: barang sudah keluar (tab Stok) tetapi tidak ada uangnya (rekening cocok tanpa penjualan ini) → dicatat KELUAR sebagai kerugian stok (stok opname) di tanggal keluarnya. Bila ternyata terjual, catat penjualannya lalu stok opname +1'));
+  // Barang Sold Out tanpa penjualan & tanpa penjelasan → dihapus dari stok sebagai kerugian persediaan di tanggal keluar (bulan itu).
+  const stockAdjustments = soldNoSale.map(s => ({ date: s.tgl_keluar.iso || s.tgl_masuk.iso /* tanpa tanggal keluar (preorder) → tanggal masuk */, variantKey: s.variantKey, quantity: -1, stok_no: s.no,
+    reason: 'Stok opname: #' + s.no + ' ' + s.nama + ' ' + s.warna + ' ' + s.size + ' berstatus Sold Out ' + (s.tgl_keluar_raw || '') + ' di tab Stok tanpa penjualan/uang masuk → kerugian stok' }));
 
   // ------------------------------------------------------------------ PRODUK & VARIAN
   const products = {}; const variants = {};
@@ -136,7 +139,7 @@ function build() {
     const vk = ensureVariant(s.model, s.model === 'classic' ? 'Classic' : 'Collab', color, size);
     const it = { key: keyOf(s), variantKey: vk, vendor: x.vendor, why: x.why, date: s.date };
     extraItems.push(it); x.extra = it;
-    fix('Penjualan', keyOf(s), x.why, x.vendor === 'JAKI' ? 'Dicatat sebagai barang titipan Jaki yang diterima & terjual hari itu' : 'Dibuat faktur tambahan Dzaki (modal 120.000) agar stok & HPP tercatat — PERLU DIKONFIRMASI');
+    fix('Penjualan', keyOf(s), x.why, x.vendor === 'JAKI' ? 'Dicatat sebagai barang titipan Jaki yang diterima & terjual hari itu' : 'Dibuat faktur tambahan Dzaki DZ-X (modal 120.000) agar stok & HPP tercatat');
   });
   function sizeFor(tok) { // "M8" -> "M8/W10 (41-42)" memakai format ukuran yang sama dengan tab Stok
     const t = String(tok).toUpperCase().trim();
@@ -195,7 +198,7 @@ function build() {
   // Faktur tambahan Dzaki untuk barang PO yang tidak ada di Stok
   const dzx = extraItems.filter(x => x.vendor === 'DZAKI');
   if (dzx.length) invoices.push({ id: 'DZ-X', vendor_id: 'VND-DZAKI', supplier_name: 'Dzaki / Jaki', date: '2026-11-14', receive_date: '2026-11-14',
-    notes: 'Barang PO yang tidak tercatat di tab Stok (2 PO Classic M8 November) — PERLU DIKONFIRMASI', shipping_cost: 0,
+    notes: 'Classic Hitam M8 & Classic M8 "yang menyusul" di daftar P4 chat Dzaki (untuk PO 10/11 & PO 6/11), tidak tercatat di tab Stok', shipping_cost: 0,
     items: dzx.map(x => ({ variantKey: x.variantKey, quantity: 1, base_unit_cost: 120000, vendor_incentive: 0, stok_no: [], extra: x.key })) });
   // Gbits
   invoices.push({ id: 'GB-01', vendor_id: 'VND-GBITS', supplier_name: 'Supplier Gbits', date: '2026-10-20', receive_date: '2026-10-20', notes: 'Gbits 100pcs', shipping_cost: 68,
@@ -239,7 +242,7 @@ function build() {
   // P4 + DZ-X: chat Dzaki 8/12 menganggap sudah dibayar, tetapi tidak ada uang keluar di sheet dan rekening ≈ saldo buku.
   // Owner 28/12: BUKAN dibayar dari uang pribadi owner → tetap hutang ke Dzaki.
   fix('Pembelian', 'P4 Dzaki #24–#28 Rp1.050.000 + DZ-X 2 Classic M8 Rp240.000', 'Chat Dzaki 8/12 menganggap sudah dibayar, tetapi tidak ada pembayaran di sheet dan saldo rekening tidak berkurang; owner: bukan dari uang pribadi owner',
-    'Tetap dicatat BELUM DIBAYAR (hutang ke Dzaki Rp1.290.000) — perlu dicocokkan dengan Dzaki');
+    'Diputuskan: BELUM DIBAYAR (hutang ke Dzaki Rp1.290.000) — tidak ada uang keluar di rekening maupun dari owner; barangnya diterima & sudah terjual');
   fix('Pembelian', 'PIDN1 "classic hitam → pesan jadi 2" (chat owner)', 'Dikira Classic Hitam ITC kedua', 'Chat vendor IDN 19/11: Classic Hitam M7 yang salah harga 190 diganti Mcqueen M4 kedua → PIDN1 tetap Rp1.680.000 + ongkir 33.000 = lunas. Tidak ada pembayaran ITC tambahan')
   fix('Pembelian', 'Tote bag dari Dzaki', 'Chat Dzaki: tote bag 75.000 ikut dibayar di "Pemesanan Vendor jaki 1" Rp1.825.000 (= 10 pasang 1.750.000 + tas 75.000); tote bag 22/11 Rp75.000 dan totebag 2 lusin 13/12 Rp100.000 belum dibayar',
     'Dicatat sebagai biaya lain pada faktur DZ-01 / DZ-05 / DZ-07 (bukan stok, tidak masuk HPP — sama seperti ongkir)');
@@ -303,6 +306,9 @@ function build() {
       if (keyOf(x.sale) === 'po:11:26') { dp = 0; pel = 350000; }
       if (keyOf(x.sale) === 'po:12:22') { dp = 0; pel = 280000; }
       if (dp) paymentsP.push({ date: r.tgl_pesan.iso, amount: dp, method: 'TRANSFER', notes: 'DP' });
+      // NBA Harits & Navy adik Harits: tab Des menandai LUNAS, tetapi pelunasannya dengan memotong bagian laba Harits
+      // (ownerSettlements), bukan uang masuk rekening → jangan dicatat sebagai pembayaran kas.
+      if (keyOf(x.sale) === 'po:12:24' || keyOf(x.sale) === 'po:12:26') { dp = 0; pel = 0; }
       if (pel) paymentsP.push({ date: r.tgl_lunas.iso || r.tgl_pesan.iso, amount: pel, method: keyOf(x.sale) === 'po:12:22' ? 'CASH' : 'TRANSFER', notes: dp ? 'Pelunasan' : 'Pembayaran penuh' });
       let deliver = [r.tgl_lunas.iso || r.tgl_pesan.iso, recv].filter(Boolean).sort().pop();
       if (r.status_barang !== 'Diterima') { deliver = [deliver, '2026-12-06'].sort().pop(); }
@@ -310,15 +316,14 @@ function build() {
       // PO owner (NBA M9): tab Des "Diproses / -", tetapi tab Stok #4 keluar 20/12 dan chat 24/12 owner menyatakan NBA sudah ia ambil
       // (utang owner Rp240.000) → barang diserahkan 20/12, belum dibayar.
       if (keyOf(x.sale) === 'po:12:24') { deliver = '2026-12-20'; reserve = null; }
+      if (keyOf(x.sale) === 'po:12:26') { deliver = '2026-12-06'; reserve = null; } // Stok #41 keluar 6/12
       return { variantKey: vk, quantity: x.sale.qty, selling_price: x.sale.price, payments: paymentsP, deliver_date: deliver, reserve_date: reserve, ref: keyOf(x.sale), stok_no: x.no, sheet_hpp: r.hpp_unit, status_barang: r.status_barang };
     });
-    pos.push({ customer_name: r0.pelanggan, order_date: xs[0].sale.date, items });
+    pos.push({ customer_name: r0.pelanggan, order_date: items.some(it => it.ref === 'po:12:26') ? '2026-12-06' : xs[0].sale.date, items });
   });
   // Barang keluar yang tidak tercatat penjualannya di sheet, dijelaskan di chat owner (belum dibayar → omzet diakui saat lunas)
   pos.push({ customer_name: 'Teman Harits (cicilan)', order_date: '2026-12-17', items: [{ variantKey: byNo[17].variantKey, quantity: 1, selling_price: 400000, payments: [],
     deliver_date: '2026-12-20', reserve_date: null, ref: 'chat:17', stok_no: 17, sheet_hpp: null, status_barang: 'Diterima' }] });
-  pos.push({ customer_name: 'Adik Harits (dibayar Harits)', order_date: '2026-12-06', items: [{ variantKey: byNo[41].variantKey, quantity: 1, selling_price: 82857, payments: [],
-    deliver_date: '2026-12-06', reserve_date: null, ref: 'chat:41', stok_no: 41, sheet_hpp: null, status_barang: 'Diterima' }] });
   // ---- CRM (tab CRM Pre Order): kontak WA, batch & penanggung jawab untuk PO; baris CRM tanpa PO di keuangan = prospek (belum bayar)
   // Nomor WA: hanya angka, awalan 0 (sheet sering membuang 0 di depan / memakai 62)
   const normWa = v => { let d = String(v).replace(/\D/g, ''); if (d.startsWith('62')) d = '0' + d.slice(2); else if (d.startsWith('8')) d = '0' + d; return d; };
@@ -350,12 +355,12 @@ function build() {
   fix('CRM', 'Tab CRM Pre Order (' + crmRows.length + ' baris)', 'Kontak WA & batch tidak ikut ke data PO; calon pembeli yang belum bayar tidak tercatat di mana pun',
     'Kontak WA, batch & PJ ditempel ke PO yang cocok namanya; ' + prospects.length + ' baris tanpa pembayaran disimpan sebagai Prospek CRM (tidak masuk tagihan / keuangan)');
   fix('Stok', '#17 Spiderman Brand New Day M9', 'Sold Out 20/12 tanpa penjualan di sheet; chat 17/12: teman Harits ambil BND Rp380.000 (disetujui), 24/12: "temen gw nyicil", belum bayar',
-    'Chat 18/12 Harits: "temen aing jdi 400 ambilnya" → PO Rp400.000 diserahkan 20/12, belum ada pembayaran (omzet diakui saat lunas). PERLU DIKONFIRMASI cicilan yang sudah masuk');
+    'Chat 18/12 Harits: "temen aing jdi 400 ambilnya" → PO Rp400.000 diserahkan 20/12, belum ada pembayaran (omzet diakui saat lunas). Diputuskan: belum ada cicilan masuk (tidak ada di mutasi bank s.d. 28/12) → piutang 400.000');
   fix('Stok', '#41 Classic Navy M7', 'Sold Out 6/12 tanpa penjualan di sheet; chat 24/12 Harits: "140 - crocs ade gw" (navy classic)',
     'Diambil keluarga owner dengan harga MODAL seperti NBA Harits (240.000 = modal). Modal Classic Navy = 82.857 (paket Facebook 7 pasang Rp580.000), bukan 140.000 (= perkiraan Classic Dzaki 120.000 + insentif 20.000). Utang Harits 82.857');
   fix('PO', 'PO 15/11 (Platform W7) (Platform Bone W7)', 'DP 350.000 + pelunasan 350.000 = 700.000, padahal harga 350.000', 'Satu pembayaran Rp350.000 (15/11) sesuai tab Pemasukan');
   fix('PO', 'PO 8/12 (Mcqueen) (Mcqueen)', 'Pemasukan Rp300.000 tunai, "kembalian 20.000" dicatat sebagai pengeluaran', 'Harga 380.000, dibayar bersih 280.000 (300.000 − kembalian 20.000), sisa piutang 100.000; kembalian BUKAN biaya (keputusan owner)');
-  fix('PO', '2 PO 26/11 (Loopy+Classic) dan 2 PO 26/11 & 29/11 (Spiderman Neo, Bape)', 'Omzet diakui di November padahal status barang "Diproses/Dipesan"', 'Omzet tetap diakui November (bulan lunas, aturan sheet) dengan HPP perkiraan dari sheet; barang diserahkan 6/12. PERLU DIKONFIRMASI tanggal serah');
+  fix('PO', '2 PO 26/11 (Loopy+Classic) dan 2 PO 26/11 & 29/11 (Spiderman Neo, Bape)', 'Omzet diakui di November padahal status barang "Diproses/Dipesan"', 'Omzet tetap diakui November (bulan lunas, aturan sheet) dengan HPP perkiraan dari sheet; barang diserahkan 6/12. Tanggal serah = 6/12 (tab Stok)');
   fix('PO', 'PO owner (NBA M9)', 'Status BELUM BAYAR, barang "Diproses" (tab Stok: Sold Out 20/12; chat 24/12: NBA sudah diambil owner, utang Rp240.000)', 'Dicatat PO Rp240.000 diserahkan 20/12, belum dibayar → omzet diakui setelah lunas');
   fix('PO', '2 PO kerabat owner (20/12)', 'Baris PO tanpa harga / jumlah', 'TIDAK diimpor — lengkapi lalu catat lewat menu PO / Kasir');
   fix('Pemasukan', 'PO 26/11 (Loopy/Classic)', 'Nominal tertukar (Loopy 280.000, Classic 380.000)', 'Dipakai harga dari tab PO bulanan (Loopy 380.000, Classic 280.000)');
@@ -412,7 +417,7 @@ function build() {
     { date: '2026-10-28', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 494, description: 'Bunga Bank Oktober' },
     { date: '2026-11-28', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 4892, description: 'Bunga Bank November' },
     { date: '2026-11-28', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 6, description: 'Bunga kantong Dana Darurat November' },
-    { date: '2026-12-28', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 4700, description: 'Bunga bersih kantong utama Desember (saldo 28/12 4.375.757 − jumlah mutasi 4.371.057; rincian bunga/pajak perlu dicek)' },
+    { date: '2026-12-28', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 4700, description: 'Bunga bersih kantong utama Desember (saldo 28/12 4.375.757 − jumlah mutasi 4.371.057; bunga bersih setelah pajak)' },
     { date: '2026-11-14', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 10000, description: 'Pemasukan lain tanpa catatan (mutasi 14/11 "Lainnya")' },
     { date: '2026-12-02', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 1, description: 'Pembulatan setoran 2/12 (2.257.401)' },
     { date: '2026-12-28', tx_type: 'PENDAPATAN_NON_OPERASIONAL', amount: 322, description: 'Bunga bersih kantong Dana Darurat Desember (saldo 28/12 202.561 − jumlah mutasi 202.239)' }
@@ -423,20 +428,28 @@ function build() {
   // tertutup otomatis saat tutup buku Desember). Kas tidak berubah (pembayaran PO masuk = penarikan pos owner keluar).
   const ownerSettlements = [
     { ref: 'po:12:24', amount: 240000, fund: 'OWNER_2', notes: 'NBA M9 diambil Harits — dilunasi potong bagian laba Harits' },
-    { ref: 'chat:41', amount: 82857, fund: 'OWNER_2', notes: 'Classic Navy adik Harits — dilunasi potong bagian laba Harits' },
+    { ref: 'po:12:26', amount: 82857, fund: 'OWNER_2', notes: 'Classic Navy adik Harits — dilunasi potong bagian laba Harits' },
     { ref: 'po:12:22', amount: 100000, fund: 'OWNER_2', notes: 'Sisa PO 8/12 (Mcqueen) 100.000 yang dipegang owner — dilunasi potong bagian laba Harits' }
   ].map(o => Object.assign({ date: '2026-12-28' }, o));
   // Uang perusahaan yang sedang dipegang owner dan akan ditransfer balik ke rekening (owner 28/12: "ntar di-tf Harits ke rekening, aman")
   const ownerAdvances = [];
   // Owner 28/12: transfer 20.000 ke Harits 15/12 = penggantian ongkos transportasi Harits mengantar barang ke pembeli (biaya operasional)
-  expenses.push({ date: '2026-12-15', category: 'TRANSPORTASI', activity: 'Antar barang ke pembeli', description: 'Reimburse transport Harits antar PO 8/12 (Mcqueen) ke pembeli',
+  // Sheet versi 28/12 sore menambah baris yang sama di tab Des ("Uang Ongkir" 20/12, ops:12:25) → pakai baris itu, tanggal = transfer bank 15/12.
+  const ongkirSheet = expenses.find(e => e.ref === 'ops:12:25' && e.category === 'TRANSPORTASI' && e.amount === 20000);
+  if (ongkirSheet) Object.assign(ongkirSheet, { date: '2026-12-15', description: 'Uang Ongkir — reimburse transport Harits antar PO 8/12 (Mcqueen) ke pembeli (transfer bank 15/12)' });
+  else expenses.push({ date: '2026-12-15', category: 'TRANSPORTASI', activity: 'Antar barang ke pembeli', description: 'Reimburse transport Harits antar PO 8/12 (Mcqueen) ke pembeli',
     amount: 20000, payment_method: 'TRANSFER', paid_by: 'Langsung Rekening CrocsCircle', ref: 'bank:2026-12-15:transport' });
   fix('Kas', 'Transfer 20.000 ke Harits 15/12', 'Dicatat "Lainnya", lalu sebagai uang yang dipegang Harits',
     'Penggantian ongkos transportasi Harits mengantar barang ke pembeli (konfirmasi owner 28/12) → biaya TRANSPORTASI Desember, mengurangi laba');
   fix('PO', 'HARITS NBA 240.000, Adik Harits Navy 82.857, sisa PO 8/12 (Mcqueen) 100.000', 'Kewajiban owner ke perusahaan, tidak ada uang masuk di rekening; owner: "kewajiban kami sudah clear"',
-    'Dilunasi tanggal 28/12 dengan memotong bagian laba Harits (pos Owner 2 minus 422.857, tertutup saat tutup buku Desember). Kas tetap = rekening; omzet & HPP ketiga PO diakui Desember. PERLU DIKONFIRMASI pemegang 100.000 PO 8/12 (Mcqueen)');
+    'Dilunasi tanggal 28/12 dengan memotong bagian laba Harits (pos Owner 2 minus 422.857, tertutup saat tutup buku Desember). Kas tetap = rekening; omzet & HPP ketiga PO diakui Desember. Pemegang 100.000 PO 8/12 (Mcqueen) = Harits (diputuskan; masih minus 100.000 sampai ditransfer/dipotong)');
   // Saldo bank sebenarnya (aplikasi bank, 28/12 09.00) — pembanding laporan
   const bankBalances = { as_of: '2026-12-28', main: 4375757, emergency: 202561 };
+  // Owner 28/12 sore: Harits sudah transfer balik ke rekening untuk NBA M9 (240.000) + Classic Navy adiknya (82.857),
+  // setelah saldo bank di atas difoto (09.00) → menambah kas & menutup minus pos Harits. Sisa minus 100.000 = uang PO 8/12 (Mcqueen).
+  const ownerRepayments = [{ date: '2026-12-28', fund: 'OWNER_2', amount: 322857, after_bank_snapshot: true,
+    notes: 'Harits transfer balik ke rekening: NBA M9 240.000 + Classic Navy adik Harits 82.857' }];
+  fix('Kas', 'Pelunasan NBA + Navy oleh Harits', 'Dicatat dipotong dari bagian laba Harits', 'Owner 28/12: Harits sudah transfer 322.857 ke rekening → dicatat Pengembalian owner (kas masuk). Minus Harits tinggal 100.000 (PO 8/12 Mcqueen). Dicatat satu transfer 322.857 tanggal 28/12 (setelah foto saldo 09.00)');
   fix('Pemasukan', 'Bunga Desember 28/12', 'Belum dicatat di sheet', 'Dicatat dari selisih saldo aplikasi bank 28/12 dengan jumlah mutasi: kantong utama 4.700, Dana Darurat 322 (bersih setelah pajak)');
   // Kantong Dana Darurat (rekening terpisah): 7/12 Rp120.000 keluar ke GoPay = kerugian Averocs dibayar dari dana darurat (mutasi bank)
   const fundUsages = [{ date: '2026-12-07', amount: 120000, notes: 'Kerugian Averocs 7/11 dibayar dari kantong Dana Darurat (mutasi 7/12)' }];
@@ -465,9 +478,10 @@ function build() {
 
   return {
     generated_at: new Date().toISOString(), vendors: VENDOR_ROWS, products: Object.values(products), variants: Object.values(variants),
-    invoices, payments, consignLots, sales: salesOut, pos, expenses, otherCash, withdrawals, fundUsages, fundIncomes, bankBalances, ownerSettlements, ownerAdvances, prospects, closings,
+    invoices, payments, consignLots, sales: salesOut, pos, expenses, otherCash, withdrawals, fundUsages, fundIncomes, bankBalances, ownerSettlements, ownerRepayments, ownerAdvances, prospects, closings,
     sheet: { monthly: sheetMonthly, balancing: d.balancing, in_stock_count: d.stok.filter(s => s.status === 'In Stock').length, dup_stok: Object.keys(DUP_STOK).length,
       not_imported_sold_out: soldNoSale.map(s => s.no) },
+    stockAdjustments: stockAdjustments.map(a => Object.assign(a, { variantKey: byNo[a.stok_no].variantKey })),
     corrections
   };
 }

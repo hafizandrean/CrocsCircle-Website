@@ -171,7 +171,7 @@ async function saveAllSettings() {
   const ttHandle = document.getElementById("settingTiktokHandle")?.value.trim() || "@crocscircle.id";
   const igHandle = document.getElementById("settingInstagramHandle")?.value.trim() || "@crocscircle.id";
   const whLocation = document.getElementById("settingWarehouseLocation")?.value.trim() || "Jakarta & Tangerang";
-  const minStock = parseInt(document.getElementById("settingMinStockAlert").value, 10) || 2;
+  const minStock = Math.max(0, parseInt(document.getElementById("settingMinStockAlert").value, 10) || 0);
 
   const o1 = parseFloat(document.getElementById("settingOwner1Pct").value) || 0;
   const o2 = parseFloat(document.getElementById("settingOwner2Pct").value) || 0;

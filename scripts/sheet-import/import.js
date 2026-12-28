@@ -104,7 +104,9 @@ async function main() {
       const p = prodOf[v.product_key];
       const id = 'VAR-' + String(vn).padStart(4, '0');
       const sku = (p.model.replace(/[^A-Za-z]/g, '').slice(0, 6) + '-' + v.color.replace(/[^A-Za-z]/g, '').slice(0, 4) + '-' + v.size.split(' ')[0].replace(/[^A-Za-z0-9]/g, '')).toUpperCase() + '-' + vn;
-      ProductService.createVariant({ variant_id: id, product_id: p.product_id, sku, size: v.size, color: v.color, catalog_price: p.catalog_price }, 'IMPORT');
+      // Ukuran anak (C.. / J..) 30.000 lebih murah dari dewasa (owner 28/12). Tiap varian 1 pasang → minimal stok 0 (tidak ada peringatan stok menipis).
+      const kids = /^\s*[CJ]\d/i.test(String(v.size || ''));
+      ProductService.createVariant({ variant_id: id, product_id: p.product_id, sku, size: v.size, color: v.color, catalog_price: kids && p.catalog_price > 30000 ? p.catalog_price - 30000 : p.catalog_price, minimum_stock: 0 }, 'IMPORT');
       VID[v.key] = id;
     });
 
@@ -184,6 +186,8 @@ async function main() {
         if (r && r.success === false) throw new Error(r.error); }, 'lunas owner ' + o.ref);
       push(o.date, 9, () => ClosingService.recordFundWithdrawal(o.fund, o.amount, owner(), o.notes, { allow_deficit: true }), 'potong bagian owner ' + o.ref);
     });
+    (ds.stockAdjustments || []).forEach(a => push(a.date, 8, () => { const r = InventoryService.adjustStock(VID[a.variantKey], "OWNED", a.quantity, a.reason, "IMPORT"); if (r && r.success === false) throw new Error(r.error); }, "stok opname #" + a.stok_no));
+    (ds.ownerRepayments || []).forEach(o => push(o.date, 10, () => ClosingService.recordOwnerRepayment(o.fund, o.amount, owner(), o.notes, o.date + 'T20:00:00+07:00'), 'owner kembalikan ' + o.notes));
     (ds.ownerAdvances || []).forEach(o => push(o.date, 9, () => ClosingService.recordFundWithdrawal(o.fund, o.amount, owner(), o.notes, { allow_deficit: true }), 'dipegang owner ' + o.notes));
     (ds.fundIncomes || []).forEach(u => push(u.date, 9, () => ClosingService.recordEmergencyFundIncome(u.amount, owner(), u.notes, u.date), 'bunga dana darurat ' + u.notes));
     (ds.prospects || []).forEach((p, i) => push(p.chat_date || ds.bankBalances.as_of, 9, () => POService.addProspect(Object.assign({}, p, { created_by: 'IMPORT' })), 'prospek CRM #' + (i + 1)));
@@ -237,6 +241,7 @@ async function main() {
     const outStok = {};
     ds.sales.forEach(x => { if (x.stok_no && x.items[0].ownership === 'OWNED') outStok[x.stok_no] = true; });
     ds.pos.forEach(po => po.items.forEach(it => { if (it.stok_no && it.deliver_date) outStok[it.stok_no] = true; }));
+    (ds.stockAdjustments || []).forEach(a => { if (a.quantity < 0) outStok[a.stok_no] = true; });
     report.batchCheck = [];
     // Per transaksi: batch yang terpakai harus berasal dari faktur baris Stok yang dijual (vendor & modal yang sama)
     const purchaseOfBatch = id => { const b = DatabaseHelper.getRowByPk('DETAIL_PEMBELIAN', 'purchase_detail_id', id); return b ? b.purchase_id : '?'; };
@@ -367,7 +372,7 @@ function printReport(r) {
     if (nr.aset_expenses || nr.modal_expenses || nr.non_operational_income) w('  Di luar laba bulanan: aset ' + rp(nr.aset_expenses) + ', beban modal ' + rp(nr.modal_expenses) + ', bunga bank ' + rp(nr.non_operational_income));
     w('  Kas: awal ' + rp(cf.beginning_cash) + ' + masuk ' + rp(cf.cash_inflows.total_cash_inflow) + ' − keluar ' + rp(cf.cash_outflows.total_cash_outflow) + ' = akhir ' + rp(cf.ending_cash));
   });
-  w('\nStok sepatu tersisa: milik sendiri ' + r.stock.owned + ' psg + titipan ' + r.stock.consignment + ' psg = ' + (r.stock.owned + r.stock.consignment) + ' (sheet "In Stock": ' + ds.sheet.in_stock_count + ' + ' + ds.sheet.not_imported_sold_out.length + ' barang "Sold Out" tanpa penjualan & tanpa penjelasan − 1 Mcqueen untuk PO 8/12 − ' + (ds.sheet.dup_stok || 0) + ' baris Stok dobel)');
+  w('\nStok sepatu tersisa: milik sendiri ' + r.stock.owned + ' psg + titipan ' + r.stock.consignment + ' psg = ' + (r.stock.owned + r.stock.consignment) + ' (sheet "In Stock": ' + ds.sheet.in_stock_count + ' − 1 Mcqueen untuk PO 8/12 − ' + (ds.sheet.dup_stok || 0) + ' baris Stok dobel; ' + ds.sheet.not_imported_sold_out.length + ' barang "Sold Out" tanpa penjualan dihapus sebagai kerugian stok: #' + ds.sheet.not_imported_sold_out.join(', #') + ')');
   w('Gbits tersisa: ' + r.stock.gbits + ' pcs');
   w('Hutang ke supplier:');
   Object.keys(r.payables).forEach(v => r.payables[v].forEach(p => w('  ' + v.padEnd(10) + p.id.padEnd(9) + ' tagihan ' + rp(p.total).padStart(13) + '  dibayar ' + rp(p.paid).padStart(13) + '  sisa ' + rp(p.due).padStart(12) + (p.receiving !== 'FULLY_RECEIVED' ? '  [' + p.receiving + ']' : ''))));
@@ -381,7 +386,8 @@ function printReport(r) {
   w('Faktur belum diterima penuh: ' + (r.partial.join(', ') || '-'));
   w('PO belum lunas: ' + r.poOpen.map(p => p.customer + ' ' + rp(p.total) + ' (' + p.status + ', ' + p.delivered + ')').join('; '));
   w('Saldo pos dana: ' + Object.keys(r.funds).map(k => k + ' ' + rp(r.funds[k])).join(', '));
-  if (ds.bankBalances) { const bb = ds.bankBalances, dd = DatabaseHelper.num(r.funds.DANA_DARURAT), tot = DatabaseHelper.num(r.months[12].cf.ending_cash);
+  if (ds.bankBalances) { const bb = ds.bankBalances, dd = DatabaseHelper.num(r.funds.DANA_DARURAT), after = (ds.ownerRepayments || []).filter(o => o.after_bank_snapshot).reduce((a, o) => a + o.amount, 0), tot = DatabaseHelper.num(r.months[12].cf.ending_cash) - after;
+    if (after) w('Transfer masuk SESUDAH saldo bank difoto (pengembalian owner): ' + rp(after) + ' → saldo kantong utama sekarang seharusnya ' + rp(bb.main + after));
     w('Saldo bank ' + bb.as_of + ': kantong utama ' + rp(bb.main) + ' + Dana Darurat ' + rp(bb.emergency) + ' = ' + rp(bb.main + bb.emergency) + ' | program: operasional ' + rp(tot - dd) + ' + pos Dana Darurat ' + rp(dd) + ' = ' + rp(tot) + ' | selisih (bank − program) ' + rp(bb.main + bb.emergency - tot)); }
   if (r.crm) w('Prospek CRM (belum bayar, tidak masuk keuangan): ' + r.crm.n + ' (' + Object.keys(r.crm.by).map(k => k + ' ' + r.crm.by[k]).join(', ') + ') | item PO dengan nomor WA: ' + r.crm.wa + ' / ' + r.crm.items);
   w('Sheet Balancing: saldo buku ' + rp(ds.sheet.balancing.balance) + ', uang di rekening ' + rp(ds.sheet.balancing.rekening));

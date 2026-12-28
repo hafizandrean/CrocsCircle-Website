@@ -322,12 +322,12 @@
           <div class="fin-card" style="border-left: 4px solid var(--primary);">
             <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700;">TOTAL OMZET RESMI</div>
             <div style="font-size: 1.45rem; font-weight: 800; color: var(--primary); margin: 0.35rem 0;" id="kpiPnlOmzet">Rp0</div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">Retail + Insentif Konsinyasi + PO Diakui</div>
+            <div style="font-size: 0.72rem; color: var(--text-muted);" id="kpiPnlOmzetSub">Penjualan offline + PO lunas (sama seperti sheet)</div>
           </div>
           <div class="fin-card" style="border-left: 4px solid #DC2626;">
             <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700;">MODAL BARANG TERJUAL (HPP)</div>
             <div style="font-size: 1.45rem; font-weight: 800; color: #DC2626; margin: 0.35rem 0;" id="kpiPnlHpp">Rp0</div>
-            <div style="font-size: 0.72rem; color: var(--text-muted);">Termasuk ongkir & insentif beli supplier</div>
+            <div style="font-size: 0.72rem; color: var(--text-muted);" id="kpiPnlHppSub">Modal barang saja (ongkir & insentif vendor dicatat di arus kas)</div>
           </div>
           <div class="fin-card" style="border-left: 4px solid var(--accent);">
             <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700;">LABA KOTOR (GROSS PROFIT)</div>
@@ -354,11 +354,11 @@
               <i class="fa-solid fa-receipt" style="color: var(--primary);"></i> Rincian Pengakuan Pendapatan (Omzet)
             </h3>
             <div class="breakdown-row">
-              <span>Penjualan Retail Stok Sendiri</span>
+              <span>Penjualan barang milik sendiri</span>
               <strong id="pnlOwnSales">Rp0</strong>
             </div>
             <div class="breakdown-row">
-              <span>Insentif/Margin Penjualan Konsinyasi (Dzaki)</span>
+              <span>Barang titipan dijual toko (harga jual) <small id="pnlConsignCommissionNote" style="display:block; color: var(--text-muted); font-weight: 400;"></small></span>
               <strong id="pnlConsignIncentive">Rp0</strong>
             </div>
             <div class="breakdown-row">
@@ -374,7 +374,7 @@
               <span id="pnlSalesDiscounts">Rp0</span>
             </div>
             <div class="breakdown-row breakdown-total">
-              <span>Total Pendapatan Usaha</span>
+              <span>Total Omzet</span>
               <span style="color: var(--primary);" id="pnlTotalOmzet">Rp0</span>
             </div>
 
@@ -390,6 +390,10 @@
               <strong id="pnlPoHpp">Rp0</strong>
             </div>
             <div class="breakdown-row">
+              <span>Hak vendor barang titipan (disetor ke vendor, bukan laba)</span>
+              <strong id="pnlConsignVendorShare">Rp0</strong>
+            </div>
+            <div class="breakdown-row">
               <span>Selisih Stok Opname (kerugian + / temuan -)</span>
               <strong id="pnlInventoryAdj">Rp0</strong>
             </div>
@@ -398,7 +402,7 @@
               <span id="pnlHppReturns">Rp0</span>
             </div>
             <div class="breakdown-row breakdown-total">
-              <span>Total HPP Terakui</span>
+              <span>Total HPP</span>
               <span style="color: #DC2626;" id="pnlTotalHpp">Rp0</span>
             </div>
           </div>
@@ -419,7 +423,7 @@
             </div>
 
             <h3 style="font-size: 1rem; margin-top: 1.5rem; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem;">
-              <i class="fa-solid fa-pie-chart" style="color: #059669;"></i> Preview Pembagian Keuntungan 4 Pos
+              <i class="fa-solid fa-pie-chart" style="color: #059669;"></i> <span id="pnlAllocTitle">Pembagian Keuntungan 4 Pos</span>
             </h3>
             <div class="breakdown-row">
               <span>Owner 1 (Hafiz - 20%)</span>
@@ -655,6 +659,17 @@
 
       <!-- TAB 3: REKONSILIASI VENDOR / TITIP JUAL -->
       <div id="tabContentVendor" style="display: none;">
+        <!-- Pilih vendor: tiap vendor punya bagian sendiri -->
+        <div class="fin-card" style="margin-bottom: 1.5rem;">
+          <div style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase; margin-bottom: 0.5rem;">Pilih vendor</div>
+          <div id="vndVendorPills" style="display: flex; gap: 0.5rem; flex-wrap: wrap;"></div>
+          <div id="vndVendorHeader" style="margin-top: 1rem;"></div>
+        </div>
+
+        <!-- Insentif penjualan barang beli putus (toko membayar ke vendor) -->
+        <div class="fin-card" id="vndIncentiveCard" style="margin-bottom: 1.5rem; display: none;"></div>
+
+        <div id="vndConsignmentWrap">
         <div class="fin-card" style="margin-bottom: 1.5rem;">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
             <div>
@@ -801,6 +816,7 @@
             </table>
           </div>
         </div>
+        </div><!-- /vndConsignmentWrap -->
       </div>
 
       <!-- TAB 4: TUTUP BUKU & REOPEN -->

@@ -597,7 +597,35 @@ const VendorService = (function() {
       sold_items: enrichedSoldItems,
       unpaid_items: payablesData.items,
       active_claims: claimsData.claims,
-      settlement_history: settlements
+      settlement_history: settlements,
+      incentive: getVendorIncentiveSummary(vendor),
+      consignment_stock_units: DatabaseHelper.getAllRows("BATCH_KONSINYASI", b => String(b.vendor_id) === String(vendorId))
+        .reduce((a, b) => a + DatabaseHelper.num(b.remaining_qty), 0)
+    };
+  }
+
+  /** Ringkasan insentif penjualan barang BELI PUTUS untuk satu vendor: total, sudah dibayar, sisa, tagihan per bulan. */
+  function getVendorIncentiveSummary(vendor) {
+    const ledger = getIncentiveLedger({ vendor_id: vendor.vendor_id });
+    const billIds = {};
+    ledger.items.forEach(r => { if (r.bill_id) billIds[r.bill_id] = true; });
+    DatabaseHelper.getAllRows("PEMBELIAN_STOK", p => String(p.vendor_id) === String(vendor.vendor_id) && isIncentiveBill(p.purchase_id))
+      .forEach(p => { billIds[p.purchase_id] = true; });
+    const bills = Object.keys(billIds).sort().map(id => {
+      const rows = ledger.items.filter(r => String(r.bill_id) === id);
+      const head = DatabaseHelper.getRowByPk("PEMBELIAN_STOK", "purchase_id", id) || {};
+      const total = rows.length ? rows.reduce((a, r) => a + r.amount, 0) : DatabaseHelper.num(head.total_purchase);
+      const paid = DatabaseHelper.getAllRows("PEMBAYARAN_PEMBELIAN", x => String(x.purchase_id) === id)
+        .reduce((a, x) => a + DatabaseHelper.num(x.amount), 0);
+      return { bill_id: id, month: dateKeyWIB(head.purchase_date) || (rows[0] && rows[0].incentive_date) || "", units: rows.reduce((a, r) => a + r.quantity, 0),
+        total: total, paid: paid, outstanding: Math.max(0, total - paid), payment_status: head.payment_status || (paid >= total ? "PAID" : "UNPAID") };
+    });
+    const total = bills.reduce((a, b) => a + b.total, 0);
+    const paid = bills.reduce((a, b) => a + Math.min(b.paid, Math.max(b.total, 0)), 0);
+    return {
+      schedule_text: describeIncentiveSchedule(vendor.sale_incentive_schedule) || "",
+      units: ledger.units, total: total, paid: paid, outstanding: Math.max(0, total - paid),
+      bills: bills, items: ledger.items
     };
   }
 

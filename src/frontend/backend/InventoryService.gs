@@ -32,7 +32,7 @@ const InventoryService = (function() {
         consignment_reserved_stock: 0,
         consignment_available_stock: 0,
         total_available_stock: 0,
-        minimum_stock: 2,
+        minimum_stock: 0, // tiap varian umumnya 1 pasang: tanpa peringatan stok menipis kecuali owner mengisi minimal stok
         updated_at: new Date()
       };
       DatabaseHelper.insertRow("STOK", initialRow);
@@ -49,7 +49,7 @@ const InventoryService = (function() {
     const consAvail = Math.max(0, consPhys - consRes);
 
     const totalAvail = ownedAvail + consAvail;
-    const minStock = DatabaseHelper.num(row.minimum_stock, 2);
+    const minStock = DatabaseHelper.num(row.minimum_stock, 0);
 
     return {
       variant_id: variantId,

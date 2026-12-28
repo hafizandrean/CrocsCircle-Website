@@ -172,7 +172,7 @@ const StorefrontService = (function() {
         category_name: categoryName,
         model: prod.model || "",
         description: prod.description || "",
-        image_url: prod.image_url || "https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?w=500&auto=format&fit=crop&q=80",
+        image_url: prod.image_url || "", // tanpa foto → halaman toko menampilkan "Foto Produk Segera Hadir" (bukan foto stok acak)
         sales_type: salesType,
         display_type: displayType, // READY atau PO
         availability_badge: availabilityBadge, // READY_STOCK, PRE_ORDER, PRE_ORDER_AVAILABLE, OUT_OF_STOCK
